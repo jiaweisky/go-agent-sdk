@@ -15,16 +15,6 @@
 - **`docs/DESIGN-ISOLATION.md`** — per-project isolation
 - **`docs/PORTING-STRATEGY.md`** and **`docs/PORTING-REFERENCE.md`** — **historical**: the opencode TypeScript/Effect → Go porting phase is complete. These documents are retained for provenance and for understanding past decisions; they are not active implementation plans.
 
-## Slash commands
-
-Project commands live in `.opencode/command/`:
-
-- **`/review-diff [optional focus]`** — review only the current uncommitted changes (staged, unstaged, untracked).
-- **`/review-code <file|directory|package>`** — review existing code for design, error handling, duplication, naming, comments, readability and complexity.
-- **`/review-layout <file|directory|package>`** — review existing code layout: declaration order, method grouping, file cohesion, blank lines and naming.
-
-All three are review-only: they must not modify code. Use them when a review is requested; for a narrower request, pass the focus or target as the argument. Command changes are loaded when opencode starts, so restart opencode after editing files under `.opencode/command/`.
-
 ## Confirmed Go-specific deviations
 
 The code intentionally keeps deviations from the original upstream design. Do not revert them without discussing and confirming with the user:
