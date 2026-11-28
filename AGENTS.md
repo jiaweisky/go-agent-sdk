@@ -78,6 +78,7 @@ go-agent-sdk/
 │   │   ├── client/    outbound thin interface (does not leak a2a-go)
 │   │   ├── a2ago/     outbound a2a-go adapter
 │   │   └── server/    inbound: AgentExecutor + taskstore.Store + AgentCard + http.Handler
+│   ├── computer/   desktop control: Scene, platform backends, agent tools
 │   ├── server/     HTTP/SSE API for non-Go hosts
 │   ├── jsonschema/ typed JSON Schema AST for tool schemas
 │   └── session/    public session-store interfaces (e.g. TurnStore)
@@ -115,6 +116,9 @@ go-agent-sdk/
 - `server/` is a Go-specific HTTP/SSE API. It uses `net/http` with plain Go
   structs, keeps `jsonschema` confined to `core/tool`, and deliberately does
   **not** use schema-first/OpenAPI codegen.
+- `computer/` is the desktop-control layer. It exposes a `Scene` the agent
+  reads, a platform `Backend`, and `computer_*` tools; the macOS backend uses
+  the Accessibility API and falls back to window capture.
 - `cmd/` holds standalone commands. `cmd/agentd` is the multi-transport server
   (HTTP/SSE and/or A2A, one client per configured server) with shared packages
   `cmd/agentd/config` (DTOs + validation), `client` (assembly), `media`,
@@ -144,3 +148,16 @@ Symbols that already carry a prefix do not get another one (e.g.
   field names do not need a unit suffix (`Timeout`, `KeepAlive`, `PresignTTL`).
 - Byte-sized fields follow the same principle where the unit is not obvious
   from the type or surrounding block (for example `MaxBodyBytes`).
+
+## Code that breathes
+
+Write code that can be read at a glance: leave a blank line between logical
+blocks instead of packing them into a dense wall.
+
+- Separate declarations, early-return guards, loops, and the final `return`.
+- Separate independent steps inside a function (setup, work, cleanup).
+- Keep one blank line between top-level declarations (types, functions).
+- Apply the same rule inside comments that contain code, such as a cgo C
+  preamble; it is code, not prose.
+- Do not scatter blank lines inside a single expression, and do not leave a
+  lone blank line before every one-line `return` when it hurts more than helps.

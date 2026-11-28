@@ -90,8 +90,10 @@ $(BIN)/%$(EXE): $(GO_SOURCES) go.mod go.sum
 
 # Run the chat example with examples/chat as its working directory, so its .env,
 # .config and .data stay under examples/chat instead of the launch directory.
+# --yolo approves every tool call; override with `make chat CHAT_FLAGS=`.
+CHAT_FLAGS ?= --yolo
 chat: $(BIN)/chat$(EXE)
-	$(BIN)/chat$(EXE) -C examples/chat
+	$(BIN)/chat$(EXE) -C examples/chat $(CHAT_FLAGS)
 
 # Run the embedded-A2A example: it walks through multi-turn context and an
 # input-required round trip, then keeps serving until Ctrl+C.

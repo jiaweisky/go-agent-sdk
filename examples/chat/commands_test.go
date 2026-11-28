@@ -315,3 +315,14 @@ func TestExampleDirPointsAtTheExample(t *testing.T) {
 		t.Fatalf("sample skill next to the example: %v", err)
 	}
 }
+
+func TestExitCommand(t *testing.T) {
+	runCommand(t, nil, func(c *chat) {
+		if !handleCommand(c, "/exit") {
+			t.Fatal("handleCommand did not treat /exit as a command")
+		}
+		if !c.quit {
+			t.Fatal("/exit did not set quit")
+		}
+	})
+}

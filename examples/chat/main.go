@@ -13,6 +13,7 @@ import (
 
 	"github.com/jiaweisky/go-agent-sdk/examples/internal/util"
 	"github.com/jiaweisky/go-agent-sdk/pkg/agent"
+	"github.com/jiaweisky/go-agent-sdk/pkg/computer"
 	"github.com/jiaweisky/go-agent-sdk/pkg/core"
 	"github.com/jiaweisky/go-agent-sdk/pkg/schema"
 )
@@ -88,12 +89,18 @@ func run() error {
 			filepath.Join(remoteAgentsDir, "agent", echoAgentName+".md"), reset))
 	}
 
-	plugins := examplePlugins(console, yolo)
+	controller, controllerErr := computer.New(computer.Options{})
+	if controllerErr != nil {
+		console.write(fmt.Sprintf("%scomputer unavailable: %v%s\n", yellow, controllerErr, reset))
+	}
+
+	plugins := examplePlugins(console, yolo, controller)
 	options := append(
 		clientOptions(console, yolo, model, notesURL),
 		util.WithPlugins(plugins),
 		withConfigDir(remoteAgentsDir),
 	)
+
 	client, err := util.Client(util.ExampleDir(), options...)
 	if err != nil {
 		return err
@@ -122,6 +129,8 @@ func run() error {
 	renderer.statePath = statePath
 	renderer.plugins = newPluginRegistry(plugins)
 	renderer.dataRoot = dataDir()
+	renderer.computer = controller
+	renderer.computerErr = controllerErr
 	client.On(renderer.handle)
 
 	return chatLoop(ctx, console, renderer)
@@ -151,7 +160,7 @@ func writeBanner(console *console, yolo bool) {
 		dim + "SessionHooks: lifecycle logged as [hook]; \"?<text>\" asks for a concise answer; rm -rf is denied" + reset + "\n", //nolint:lll // UI banner
 	)
 	console.write(
-		dim + "Commands: /help  /new  /sessions [<#n|id>]  /delete <#n|id>  /model [<id>]  /agent [<id>]  /skills  /agents  /mcps  /mcp  /task [<#n>]  /compact  /tool  /tool-output  /attach  /todos  /diff  /undo  /redo  /async  /plugin  /reference  /persona  /prompt  /history" + reset + "\n\n", //nolint:lll // UI banner
+		dim + "Commands: /help  /new  /sessions [<#n|id>]  /delete <#n|id>  /model [<id>]  /agent [<id>]  /skills  /agents  /mcps  /mcp  /task [<#n>]  /compact  /tool  /computer  /tool-output  /attach  /todos  /diff  /undo  /redo  /async  /plugin  /reference  /persona  /prompt  /history  /exit" + reset + "\n\n", //nolint:lll // UI banner
 	)
 }
 
@@ -168,6 +177,9 @@ func chatLoop(ctx context.Context, console *console, renderer *chat) error {
 		}
 		console.write("\n")
 		if handleCommand(renderer, input) {
+			if renderer.quit {
+				return nil
+			}
 			continue
 		}
 		if runTurn(ctx, console, renderer, input) {
@@ -248,6 +260,8 @@ func handleCommand(c *chat, input string) bool {
 		compactCommand(c)
 	case command == "/tool" || strings.HasPrefix(command, "/tool "):
 		c.toolsCommand(command)
+	case command == "/computer" || strings.HasPrefix(command, "/computer "):
+		c.computerCommand(command)
 	case command == "/plugin" || strings.HasPrefix(command, "/plugin "):
 		c.pluginCommand(command)
 	case command == "/tool-output" || strings.HasPrefix(command, "/tool-output "):
@@ -270,6 +284,8 @@ func handleCommand(c *chat, input string) bool {
 		c.promptCommand(command)
 	case command == "/history":
 		c.historyCommand()
+	case command == "/exit" || command == "/quit":
+		c.exitCommand()
 	case command == "/help" || strings.HasPrefix(command, "/help "):
 		c.helpCommand()
 	case strings.HasPrefix(command, "/"):
@@ -281,6 +297,12 @@ func handleCommand(c *chat, input string) bool {
 	}
 	c.console.write("\n")
 	return true
+}
+
+// exitCommand asks chatLoop to leave the REPL; run's deferred cleanup then
+// closes the client and restores the terminal.
+func (c *chat) exitCommand() {
+	c.quit = true
 }
 
 // commandName returns the command token of a slash command, dropping any

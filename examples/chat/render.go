@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jiaweisky/go-agent-sdk/pkg/agent"
+	"github.com/jiaweisky/go-agent-sdk/pkg/computer"
 	coretool "github.com/jiaweisky/go-agent-sdk/pkg/core/tool"
 	"github.com/jiaweisky/go-agent-sdk/pkg/schema"
 )
@@ -75,6 +76,12 @@ type chat struct {
 	questions   []agent.QuestionRequest
 	// async is the current /async setting (out-of-band interaction handling).
 	async bool
+	// computer is the desktop controller behind the computer_* tools; it is nil
+	// when the platform has no backend (computerErr explains why).
+	computer    *computer.Controller
+	computerErr error
+	// quit is set by /exit so chatLoop leaves the REPL.
+	quit bool
 }
 
 func newChat(console *console, client *agent.Client, parent, model string) *chat {

@@ -163,6 +163,7 @@ var helpCommands = []helpEntry{
 	{"/task [<#n>]", "list subagent tasks, or show one's output"},
 	{"/compact", "summarize the history now"},
 	{"/tool [add|remove <name>]", "list or manage runtime tools"},
+	{"/computer [status|allow <app>|reset|inspect]", "control the computer_* desktop tools"},
 	{"/tool-output [cleanup]", "report or prune spilled tool output"},
 	{"/attach <path> | clear", "attach an image to the next message"},
 	{"/todos", "show the model's current task list"},
@@ -182,6 +183,7 @@ var helpCommands = []helpEntry{
 	{"/persona [--replace] <text>", "start a session with an appended or replaced system prompt"},
 	{"/prompt add|replace|remove <section> [<text>]", "start a session with a customized prompt section"},
 	{"/history", "show the session's stored messages"},
+	{"/exit, /quit", "exit the chat"},
 	{"/help", "show this help"},
 }
 

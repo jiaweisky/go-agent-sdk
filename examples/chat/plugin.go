@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/jiaweisky/go-agent-sdk/pkg/agent"
+	"github.com/jiaweisky/go-agent-sdk/pkg/computer"
 	"github.com/jiaweisky/go-agent-sdk/pkg/core"
 	"github.com/jiaweisky/go-agent-sdk/pkg/schema"
 )
@@ -24,12 +25,19 @@ func pluginLine(format string, args ...any) string {
 	return fmt.Sprintf("%s[plugin] %s%s\n", dim, fmt.Sprintf(format, args...), reset)
 }
 
-// examplePlugins is the plugins the chat loads at startup.
-func examplePlugins(console *console, yolo bool) []agent.PluginConfig {
+// examplePlugins is the plugins the chat loads at startup. The computer plugin
+// is added only when a desktop controller exists, so an unsupported platform
+// still starts.
+func examplePlugins(console *console, yolo bool, controller *computer.Controller) []agent.PluginConfig {
 	plugins := []agent.PluginConfig{greeterPlugin(console)}
+	if controller != nil {
+		plugins = append(plugins, computerPlugin(controller))
+	}
+
 	if !yolo {
 		plugins = append(plugins, permissionPlugin())
 	}
+
 	return plugins
 }
 
@@ -101,6 +109,7 @@ func permissionPlugin() agent.PluginConfig {
 					info.Permissions = append(info.Permissions,
 						schema.PermissionRule{Action: "bash", Resource: "*", Effect: schema.PermissionEffectAsk},
 						schema.PermissionRule{Action: convertLengthName, Resource: "*", Effect: schema.PermissionEffectAsk},
+						schema.PermissionRule{Action: computer.PermissionAction, Resource: "*", Effect: schema.PermissionEffectAsk},
 					)
 				})
 				return nil
