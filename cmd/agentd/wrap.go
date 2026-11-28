@@ -69,19 +69,40 @@ func wrapProcess(cfg config.Config, configPath string) error {
 // covers them. A symlink whose target is outside the allowed directories adds
 // the resolved target instead of the symlink path: binding the symlink over a
 // read-only parent is fragile, while binding the target keeps the symlink
-// usable.
+// usable. Containment is checked on resolved paths, so a platform alias such as
+// macOS /var -> /private/var is not mistaken for an escape.
 func addWrapReadPaths(allowed []string, extra []string) []string {
+	canonicalAllowed := make([]string, 0, len(allowed))
+	for _, root := range allowed {
+		canonicalAllowed = append(canonicalAllowed, canonicalWrapPath(root))
+	}
+
 	for _, path := range extra {
-		if sandbox.UnderAny(path, allowed) {
-			if resolved, err := filepath.EvalSymlinks(path); err == nil && !sandbox.UnderAny(resolved, allowed) {
-				allowed = append(allowed, resolved)
-			}
+		resolved := canonicalWrapPath(path)
+		if sandbox.UnderAny(resolved, canonicalAllowed) {
 			continue
 		}
-		allowed = append(allowed, path)
+
+		allowed = append(allowed, resolved)
+		canonicalAllowed = append(canonicalAllowed, resolved)
 	}
 
 	return allowed
+}
+
+// canonicalWrapPath resolves symlinks when the path exists and falls back to a
+// cleaned absolute path for paths that do not exist yet.
+func canonicalWrapPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+
+	return abs
 }
 
 // wrapRoots is the set of directories the wrapped process may write: every

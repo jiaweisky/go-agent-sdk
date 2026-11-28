@@ -112,14 +112,24 @@ func TestAddWrapReadPaths(t *testing.T) {
 
 	notCovered := filepath.Join(outside, "other")
 
+	// addWrapReadPaths works on resolved paths, so expectations must resolve
+	// too; on macOS /var is a symlink to /private/var.
+	resolve := func(path string) string {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			t.Fatalf("resolve %q: %v", path, err)
+		}
+		return resolved
+	}
+
 	got := addWrapReadPaths([]string{base}, []string{plain, outsideLink, insideLink, notCovered})
-	if !slices.Contains(got, outsideTarget) {
+	if !slices.Contains(got, resolve(outsideTarget)) {
 		t.Fatalf("outside symlink target must be added: %v", got)
 	}
 	if slices.Contains(got, outsideLink) {
 		t.Fatalf("covered symlink path must not be added: %v", got)
 	}
-	if slices.Contains(got, plain) || slices.Contains(got, insideLink) || slices.Contains(got, insideTarget) {
+	if slices.Contains(got, resolve(plain)) || slices.Contains(got, resolve(insideLink)) || slices.Contains(got, resolve(insideTarget)) {
 		t.Fatalf("paths covered by the base directory must be skipped: %v", got)
 	}
 	if !slices.Contains(got, notCovered) {
