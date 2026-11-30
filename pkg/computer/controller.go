@@ -71,6 +71,10 @@ type Controller struct {
 func New(opts Options) (*Controller, error) {
 	backend := opts.Backend
 	if backend == nil {
+		if err := CheckGUI(); err != nil {
+			return nil, err
+		}
+
 		var err error
 		backend, err = NewOSBackend()
 		if err != nil {

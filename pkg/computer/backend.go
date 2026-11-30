@@ -3,6 +3,7 @@ package computer
 import (
 	"context"
 	"errors"
+	"runtime"
 )
 
 // Window identifies a target application window.
@@ -50,6 +51,21 @@ type Backend interface {
 	Screenshot(ctx context.Context, w *Window) ([]byte, string, *Rect, error)
 }
 
+// Unavailable reports whether err means this host should skip computer tools
+// instead of failing startup: no GUI session on Linux, or no working Linux
+// backend yet (the AT-SPI backend is currently a skeleton).
+func Unavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	if errors.Is(err, ErrNoGUI) {
+		return true
+	}
+
+	return runtime.GOOS == "linux" && errors.Is(err, ErrUnsupported)
+}
+
 var (
 	// ErrUnsupported reports that no platform backend is available.
 	ErrUnsupported = errors.New("computer: platform unsupported")
@@ -76,4 +92,6 @@ var (
 	ErrNoProfile = errors.New("computer: no profile for app")
 	// ErrNoVision reports that OCR is not configured.
 	ErrNoVision = errors.New("computer: no vision provider")
+	// ErrNoGUI reports that no graphical desktop session is available.
+	ErrNoGUI = errors.New("computer: no GUI session")
 )

@@ -356,7 +356,16 @@ func setupComputer(options cliOptions, console *console) (*computer.Controller, 
 		opts.Vision = provider
 	}
 
-	return computer.New(opts)
+	controller, err := computer.New(opts)
+	if err != nil {
+		if computer.Unavailable(err) {
+			console.write(fmt.Sprintf("%scomputer tools not registered: %v%s\n", yellow, err, reset))
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	return controller, nil
 }
 
 func splitCSV(value string) []string {

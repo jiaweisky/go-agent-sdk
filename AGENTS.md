@@ -117,6 +117,11 @@ go-agent-sdk/
 - `cmd/agentd` computer tools are also **off by default**; enable per server with
   the `computer:` block (explicit app allowlist and permission policy), and
   grant the daemon Accessibility + Screen Recording on macOS.
+- On Linux, computer tools are skipped with a warning when no GUI session is
+  present (`DISPLAY` and `WAYLAND_DISPLAY` unset). The current Linux AT-SPI
+  backend is still a skeleton, so configured computer tools are also skipped on
+  a GUI Linux session until that backend is implemented; the backend must run
+  inside a graphical session.
 - `cmd/` holds standalone commands. `cmd/agentd` is the multi-transport server
   (HTTP/SSE and/or A2A, one client per configured server) with shared packages
   `cmd/agentd/config` (DTOs + validation), `client` (assembly), `media`,

@@ -111,11 +111,15 @@ func NewContext(ctx context.Context, p Params) (*agent.Client, error) {
 	if p.Computer.EnabledComputer() {
 		controller, err := newComputerController(p)
 		if err != nil {
-			return nil, fmt.Errorf("computer: %w", err)
+			if computer.Unavailable(err) {
+				fmt.Fprintf(os.Stderr, "agentd: computer tools not registered: %v\n", err)
+			} else {
+				return nil, fmt.Errorf("computer: %w", err)
+			}
+		} else {
+			opts.Plugins = append(opts.Plugins, computer.PluginWithOptions(computer.PluginID, controller,
+				computer.PluginOptions{Instructions: p.Computer.Instructions}))
 		}
-
-		opts.Plugins = append(opts.Plugins, computer.PluginWithOptions(computer.PluginID, controller,
-			computer.PluginOptions{Instructions: p.Computer.Instructions}))
 	}
 
 	client, err := agent.NewClientContext(ctx, opts)
@@ -135,6 +139,12 @@ func newComputerController(p Params) (*computer.Controller, error) {
 	settings := p.Computer
 	if !settings.AllowAll && len(settings.Allow) == 0 {
 		return nil, fmt.Errorf("computer.allow must not be empty (or set computer.allowAll: true)")
+	}
+
+	if p.ComputerBackend == nil {
+		if err := computer.CheckGUI(); err != nil {
+			return nil, err
+		}
 	}
 
 	options := computer.Options{

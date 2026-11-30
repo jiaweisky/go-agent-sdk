@@ -163,8 +163,10 @@ servers:
     agents: [build]
     # Optional desktop-control tools. Disabled by default; enabling them requires
     # an explicit App allowlist (or allowAll) and an explicit permission policy.
-    # macOS only: the agentd process needs Accessibility and Screen Recording
-    # permission and a logged-in GUI session.
+    # macOS only for now: the agentd process needs Accessibility and Screen
+    # Recording permission and a logged-in GUI session. On Linux, a server with
+    # no DISPLAY/WAYLAND_DISPLAY skips the tools with a warning; the AT-SPI
+    # backend is also still a skeleton, so GUI Linux currently skips as well.
     # computer:
     #   enabled: true
     #   allow: ["Safari"]              # required unless allowAll: true

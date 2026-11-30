@@ -58,7 +58,7 @@ CMDS := agentd
 CMD_BINARIES := $(addprefix $(BIN)/,$(addsuffix $(EXE),$(CMDS)))
 GO_SOURCES := $(shell find . -name '*.go' -not -path './bin/*')
 
-.PHONY: all examples cmds chat fixture visionocr a2a-embedded agentd fmt fmt-check vet test lint golangci check-boundary release clean version FORCE
+.PHONY: all examples cmds chat chat-computer fixture visionocr a2a-embedded agentd fmt fmt-check vet test lint golangci check-boundary release clean version FORCE
 
 all: examples cmds
 
@@ -94,6 +94,13 @@ $(BIN)/%$(EXE): $(GO_SOURCES) go.mod go.sum
 CHAT_FLAGS ?= --yolo
 chat: $(BIN)/chat$(EXE)
 	$(BIN)/chat$(EXE) -C examples/chat $(CHAT_FLAGS)
+
+# Run chat with the desktop-control tools enabled. This is an explicit opt-in;
+# the demo defaults to all apps. Restrict it with, for example:
+#   make chat-computer COMPUTER_FLAGS='--computer --computer-allow "Safari"'
+COMPUTER_FLAGS ?= --computer --computer-allow-all
+chat-computer: $(BIN)/chat$(EXE)
+	$(BIN)/chat$(EXE) -C examples/chat $(CHAT_FLAGS) $(COMPUTER_FLAGS)
 
 # Build the macOS fixture app used by the opt-in E2E test (COMPUTER_E2E=1).
 # macOS only; not needed for normal chat use.

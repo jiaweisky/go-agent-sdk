@@ -430,7 +430,11 @@ plugin. Reads and actions require the `computer_read` and `computer_act`
 permissions respectively: the default is `deny`, and the configured effect is
 added to the server's inbound rules for HTTP and A2A. A remote A2A/HTTP caller therefore needs an explicit `allow` plus a
 non-empty App allowlist. The daemon process must run in a logged-in macOS GUI
-session with Accessibility and Screen Recording permission.
+session with Accessibility and Screen Recording permission. On Linux, a
+configured computer block is skipped with a warning when the process has no GUI
+session (`DISPLAY` and `WAYLAND_DISPLAY` unset). The Linux AT-SPI backend is
+currently a skeleton, so a configured block is also skipped with a warning on a
+GUI Linux session until that backend is implemented.
 
 ### 5.2 Routing (in-process multiplexing)
 
