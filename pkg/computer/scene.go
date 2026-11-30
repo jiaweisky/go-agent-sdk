@@ -17,25 +17,29 @@ type Rect struct {
 
 // Node is one element of a window's accessibility tree.
 type Node struct {
-	ID       string   `json:"id"`
-	Role     string   `json:"role,omitempty"`
-	Name     string   `json:"name,omitempty"`
-	Value    string   `json:"value,omitempty"`
-	Bounds   Rect     `json:"bounds"`
-	States   []string `json:"states,omitempty"`
-	Actions  []string `json:"actions,omitempty"`
-	Children []Node   `json:"children,omitempty"`
+	ID         string   `json:"id"`
+	Role       string   `json:"role,omitempty"`
+	Name       string   `json:"name,omitempty"`
+	Identifier string   `json:"identifier,omitempty"`
+	Semantic   string   `json:"semantic,omitempty"`
+	Value      string   `json:"value,omitempty"`
+	Bounds     Rect     `json:"bounds"`
+	States     []string `json:"states,omitempty"`
+	Actions    []string `json:"actions,omitempty"`
+	Children   []Node   `json:"children,omitempty"`
 }
 
 // Scene is the agent-facing description of the frontmost window.
 type Scene struct {
-	App         string `json:"app"`
-	BundleID    string `json:"bundleId,omitempty"`
-	Window      string `json:"window,omitempty"`
-	InputMode   string `json:"inputMode"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Truncated   bool   `json:"truncated,omitempty"`
-	Nodes       []Node `json:"nodes"`
+	App         string            `json:"app"`
+	BundleID    string            `json:"bundleId,omitempty"`
+	Window      string            `json:"window,omitempty"`
+	InputMode   string            `json:"inputMode"`
+	Fingerprint string            `json:"fingerprint,omitempty"`
+	Truncated   bool              `json:"truncated,omitempty"`
+	Hints       []string          `json:"hints,omitempty"`
+	Shortcuts   map[string]string `json:"shortcuts,omitempty"`
+	Nodes       []Node            `json:"nodes"`
 }
 
 const (
@@ -87,7 +91,8 @@ func (s *Scene) Find(query string) []*Node {
 func nodeMatches(n *Node, q string) bool {
 	return strings.Contains(strings.ToLower(n.Role), q) ||
 		strings.Contains(strings.ToLower(n.Name), q) ||
-		strings.Contains(strings.ToLower(n.Value), q)
+		strings.Contains(strings.ToLower(n.Value), q) ||
+		strings.Contains(strings.ToLower(n.Semantic), q)
 }
 
 // Compact prunes unnamed, actionless leaves and caps the total node count at
@@ -122,7 +127,8 @@ func compactNode(n Node) (Node, bool) {
 	}
 
 	n.Children = children
-	if len(children) > 0 || n.Name != "" || n.Value != "" || len(n.Actions) > 0 {
+	if len(children) > 0 || n.Name != "" || n.Value != "" || n.Identifier != "" ||
+		n.Semantic != "" || len(n.Actions) > 0 {
 		return n, true
 	}
 
@@ -158,7 +164,7 @@ func truncateNodes(nodes []Node, budget *int) []Node {
 func (s *Scene) computeFingerprint() string {
 	h := sha256.New()
 	s.Walk(func(n *Node) {
-		fmt.Fprintf(h, "%s|%s|%s|", n.Role, n.Name, n.Value)
+		fmt.Fprintf(h, "%s|%s|%s|%s|", n.Role, n.Name, n.Value, n.Identifier)
 	})
 
 	return hex.EncodeToString(h.Sum(nil))[:16]
@@ -193,6 +199,12 @@ func interactiveRole(role string) bool {
 	default:
 		return false
 	}
+}
+
+// GraphLabel is a value-free identifier stored in the interaction graph. Values
+// are omitted so field contents never reach disk.
+func (n *Node) GraphLabel() string {
+	return LocatorFromNode(n).GraphLabel()
 }
 
 // Label is a short human-readable identifier used in diffs. Including the value

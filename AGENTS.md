@@ -107,8 +107,11 @@ go-agent-sdk/
   structs, keeps `jsonschema` confined to `core/tool`, and deliberately does
   **not** use schema-first/OpenAPI codegen.
 - `computer/` is the desktop-control layer. It exposes a `Scene` the agent
-  reads, a platform `Backend`, and `computer_*` tools; the macOS backend uses
-  the Accessibility API and falls back to window capture.
+  reads, a platform `Backend`, `computer_*` tools, a locator/route graph,
+  per-app profiles, and optional OCR grounding; the macOS backend uses the
+  Accessibility API and falls back to window capture.
+- `cmd/visionocr/` is a macOS-only Swift helper used by `computer_ocr`; build it
+  with `make visionocr`. It is not part of the Go build.
 - `cmd/` holds standalone commands. `cmd/agentd` is the multi-transport server
   (HTTP/SSE and/or A2A, one client per configured server) with shared packages
   `cmd/agentd/config` (DTOs + validation), `client` (assembly), `media`,

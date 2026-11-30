@@ -23,7 +23,7 @@ import (
 //   - OnErrorOccurred logs a failed turn.
 //
 // Task subagents inherit these hooks, so their tool calls are covered too.
-func newSessionHooks(console *console) *agent.SessionHooks {
+func newSessionHooks(console *console, computerReminder string) *agent.SessionHooks {
 	// A parent and its task subagents share this hook set and can materialize
 	// their tools concurrently, so the one-time log is guarded.
 	var annotated sync.Once
@@ -39,20 +39,40 @@ func newSessionHooks(console *console) *agent.SessionHooks {
 			return nil, nil
 		},
 		OnUserPromptSubmitted: func(in agent.UserPromptSubmittedInput) (*agent.UserPromptSubmittedOutput, error) {
-			if !strings.HasPrefix(in.Prompt, "?") {
+			if strings.HasPrefix(in.Prompt, "?") {
+				console.write(hookLine("prompt rewritten (stripped \"?\" prefix)"))
+				return &agent.UserPromptSubmittedOutput{
+					ModifiedPrompt: "Answer concisely: " + strings.TrimSpace(strings.TrimPrefix(in.Prompt, "?")),
+				}, nil
+			}
+
+			if computerReminder == "" {
 				return nil, nil
 			}
-			console.write(hookLine("prompt rewritten (stripped \"?\" prefix)"))
+
 			return &agent.UserPromptSubmittedOutput{
-				ModifiedPrompt: "Answer concisely: " + strings.TrimSpace(strings.TrimPrefix(in.Prompt, "?")),
+				ModifiedPrompt: in.Prompt + "\n\n[computer policy] " + computerReminder,
 			}, nil
 		},
 		OnPreToolUse: func(in agent.PreToolUseInput) (*agent.PreToolUseOutput, error) {
 			console.write(hookLine("pre-tool-use %s", in.ToolName))
-			if in.ToolName == "bash" && strings.Contains(fmt.Sprint(in.Args), "rm -rf") {
+
+			if in.ToolName == "bash" && strings.Contains(bashCommand(in.Args), "rm -rf") {
 				console.write(hookLine("denied %s: rm -rf blocked by hook", in.ToolName))
 				return &agent.PreToolUseOutput{PermissionDecision: "deny"}, nil
 			}
+
+			if in.ToolName == "bash" && computerReminder != "" && shellGUIAutomation(bashCommand(in.Args)) {
+				console.write(hookLine("denied bash: shell GUI automation; use computer_* tools"))
+
+				return &agent.PreToolUseOutput{
+					PermissionDecision: "deny",
+					AdditionalContext: "Shell GUI automation is disabled. Use computer_screenshot, " +
+						"computer_ocr, computer_click_at, computer_scroll_at, computer_key, " +
+						"computer_type, or computer_act instead.",
+				}, nil
+			}
+
 			return nil, nil
 		},
 		OnPostToolUse: func(agent.PostToolUseInput) (*agent.PostToolUseOutput, error) {
@@ -73,6 +93,48 @@ func newSessionHooks(console *console) *agent.SessionHooks {
 			return nil, nil
 		},
 	}
+}
+
+// bashCommand extracts the command from the bash tool's input.
+func bashCommand(args any) string {
+	switch value := args.(type) {
+	case map[string]any:
+		if command, ok := value["command"].(string); ok {
+			return command
+		}
+	case map[string]string:
+		return value["command"]
+	}
+
+	return fmt.Sprint(args)
+}
+
+// shellGUIAutomation reports whether a bash command uses shell-level GUI
+// automation that the computer_* tools should handle instead.
+func shellGUIAutomation(command string) bool {
+	lower := strings.ToLower(command)
+
+	for _, marker := range []string{
+		"osascript", "screencapture", "cliclick",
+		"cgevent", "cgwindowlist", "cgwarpmousecursorposition",
+		"cgdisplaycreateimage", "from quartz", "import quartz",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+
+	if strings.Contains(lower, "swiftc") {
+		return true
+	}
+
+	// Running a Swift script directly is a common way to post CGEvent helpers;
+	// build/test/run subcommands stay allowed.
+	if strings.Contains(lower, "swift ") && strings.Contains(lower, ".swift") {
+		return true
+	}
+
+	return false
 }
 
 // hookLine renders a dim "[hook] ..." line, matching the other bracketed

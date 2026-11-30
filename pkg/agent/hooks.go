@@ -235,7 +235,12 @@ func applyPreToolUse(hooks *SessionHooks, input *tool.ExecuteInput) (string, *to
 		return "", nil
 	}
 	if out.PermissionDecision == "deny" {
-		return "", hookError("Tool call denied by hook: " + input.Call.Name)
+		message := "Tool call denied by hook: " + input.Call.Name
+		if out.AdditionalContext != "" {
+			message += ": " + out.AdditionalContext
+		}
+
+		return "", hookError(message)
 	}
 	if out.ModifiedArgs != nil {
 		input.Call.Input = out.ModifiedArgs

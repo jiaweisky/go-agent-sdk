@@ -19,6 +19,15 @@ func TestSceneCompactPrunesEmptyLeaves(t *testing.T) {
 	}
 }
 
+func TestSceneCompactKeepsIdentifierOnly(t *testing.T) {
+	scene := &Scene{Nodes: []Node{{ID: "n1", Role: "AXTextField", Identifier: "nameField"}}}
+	scene.Compact(50)
+
+	if scene.Count() != 1 {
+		t.Fatalf("Count = %d, want the identifier-only node kept", scene.Count())
+	}
+}
+
 func TestSceneCompactCapsNodes(t *testing.T) {
 	children := make([]Node, 0, 20)
 	for i := 0; i < 20; i++ {

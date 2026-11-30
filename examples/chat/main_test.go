@@ -2,10 +2,12 @@ package main
 
 import (
 	"bufio"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jiaweisky/go-agent-sdk/pkg/agent"
 	"github.com/jiaweisky/go-agent-sdk/pkg/schema"
@@ -147,5 +149,61 @@ func TestHandleCommandTrimsInput(t *testing.T) {
 	}
 	if out.String() != "" {
 		t.Fatalf("out = %q, want plain input to print nothing", out.String())
+	}
+}
+
+func TestLatestRootSession(t *testing.T) {
+	sessions := []agent.SessionInfo{
+		{ID: "child", ParentID: "parent"},
+		{ID: "newest"},
+		{ID: "older"},
+	}
+
+	got := latestRootSession(sessions)
+	if got == nil || got.ID != "newest" {
+		t.Fatalf("latestRootSession = %+v, want newest", got)
+	}
+
+	if got := latestRootSession([]agent.SessionInfo{{ID: "child", ParentID: "parent"}}); got != nil {
+		t.Fatalf("latestRootSession = %+v, want nil", got)
+	}
+}
+
+func TestResolveSessionShortID(t *testing.T) {
+	sessions := []agent.SessionInfo{{ID: "ses_abc123"}}
+
+	for _, arg := range []string{"ses_abc123", "abc123", "ses_abc", "abc", "#1"} {
+		if id, ok := resolveSession(sessions, arg); !ok || id != "ses_abc123" {
+			t.Fatalf("resolveSession(%q) = %q, %v", arg, id, ok)
+		}
+	}
+
+	if _, ok := resolveSession(sessions, "zzz"); ok {
+		t.Fatal("resolveSession matched an unknown id")
+	}
+}
+
+func TestCleanOldTemp(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old")
+	fresh := filepath.Join(dir, "fresh")
+	for _, path := range []string{old, fresh} {
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	past := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	cleanOldTemp(dir)
+
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("old entry survived: %v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("fresh entry removed: %v", err)
 	}
 }

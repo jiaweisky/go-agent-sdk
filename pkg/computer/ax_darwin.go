@@ -10,6 +10,7 @@ package computer
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <strings.h>
 #include <stdint.h>
@@ -233,6 +234,45 @@ static int goax_set_string(uintptr_t h, const char *name, const char *value) {
 	return (int)err;
 }
 
+static void goax_scroll_at(double x, double y, int vertical, int horizontal) {
+	CGWarpMouseCursorPosition(CGPointMake(x, y));
+
+	CGEventRef event;
+	if (horizontal != 0) {
+		event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 2, vertical, horizontal);
+	} else {
+		event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, vertical);
+	}
+
+	CGEventPost(kCGHIDEventTap, event);
+	CFRelease(event);
+}
+
+static void goax_key(uint16_t code, uint64_t flags) {
+	CGEventRef down = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)code, true);
+	CGEventRef up = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)code, false);
+	CGEventSetFlags(down, (CGEventFlags)flags);
+	CGEventSetFlags(up, (CGEventFlags)flags);
+	CGEventPost(kCGHIDEventTap, down);
+	CGEventPost(kCGHIDEventTap, up);
+	CFRelease(down);
+	CFRelease(up);
+}
+
+static void goax_mouse_event(int kind, double x, double y) {
+	CGEventType type;
+	switch (kind) {
+	case 0: type = kCGEventLeftMouseDown; break;
+	case 1: type = kCGEventLeftMouseDragged; break;
+	default: type = kCGEventLeftMouseUp; break;
+	}
+
+	CGEventRef event = CGEventCreateMouseEvent(NULL, type, CGPointMake(x, y), kCGMouseButtonLeft);
+	CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
+	CGEventPost(kCGHIDEventTap, event);
+	CFRelease(event);
+}
+
 static void goax_click(double x, double y) {
 	CGPoint point = CGPointMake(x, y);
 
@@ -266,15 +306,16 @@ static int goax_write_png(CGImageRef image, const char *path) {
 	return ok;
 }
 
-static CGWindowID goax_window_id(uintptr_t pid) {
+static CGWindowID goax_window_id_for(uintptr_t pid, double x, double y, double w, double h) {
 	CFArrayRef windows = CGWindowListCopyWindowInfo(
 		kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
 	if (!windows) return 0;
 
-	CGWindowID windowID = 0;
+	CGWindowID fallback = 0;
+	CGWindowID match = 0;
 	CFIndex n = CFArrayGetCount(windows);
 
-	for (CFIndex i = 0; i < n; i++) {
+	for (CFIndex i = 0; i < n && match == 0; i++) {
 		CFDictionaryRef info = (CFDictionaryRef)CFArrayGetValueAtIndex(windows, i);
 
 		CFNumberRef pidRef = (CFNumberRef)CFDictionaryGetValue(info, kCGWindowOwnerPID);
@@ -290,26 +331,54 @@ static CGWindowID goax_window_id(uintptr_t pid) {
 		if (level != 0) continue;
 
 		CFNumberRef number = (CFNumberRef)CFDictionaryGetValue(info, kCGWindowNumber);
-		if (number) {
-			int id = 0;
-			CFNumberGetValue(number, kCFNumberIntType, &id);
-			windowID = (CGWindowID)id;
-		}
+		if (!number) continue;
 
-		break;
+		int id = 0;
+		CFNumberGetValue(number, kCFNumberIntType, &id);
+		if (fallback == 0) fallback = (CGWindowID)id;
+		if (x == 0 && y == 0 && w == 0 && h == 0) { match = (CGWindowID)id; break; }
+
+		CFDictionaryRef bounds = (CFDictionaryRef)CFDictionaryGetValue(info, kCGWindowBounds);
+		CGRect rect;
+		if (!bounds || !CGRectMakeWithDictionaryRepresentation(bounds, &rect)) continue;
+
+		if (fabs(rect.origin.x - x) <= 2 && fabs(rect.origin.y - y) <= 2 &&
+			fabs(rect.size.width - w) <= 2 && fabs(rect.size.height - h) <= 2) {
+			match = (CGWindowID)id;
+		}
 	}
 
 	CFRelease(windows);
+	if (match != 0) return match;
 
-	return windowID;
+	return fallback;
 }
 
-static int goax_capture_window(uintptr_t pid, const char *path) {
-	CGWindowID windowID = goax_window_id(pid);
-	if (windowID == 0) return -1;
+static int goax_window_bounds(uintptr_t windowID, double *x, double *y, double *w, double *h) {
+	CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, (CGWindowID)windowID);
+	if (!windows) return 0;
 
+	int ok = 0;
+	if (CFArrayGetCount(windows) > 0) {
+		CFDictionaryRef info = (CFDictionaryRef)CFArrayGetValueAtIndex(windows, 0);
+		CFDictionaryRef bounds = (CFDictionaryRef)CFDictionaryGetValue(info, kCGWindowBounds);
+		CGRect rect;
+		if (bounds && CGRectMakeWithDictionaryRepresentation(bounds, &rect)) {
+			*x = rect.origin.x;
+			*y = rect.origin.y;
+			*w = rect.size.width;
+			*h = rect.size.height;
+			ok = 1;
+		}
+	}
+
+	CFRelease(windows);
+	return ok;
+}
+
+static int goax_capture_id(uintptr_t windowID, const char *path) {
 	CGImageRef image = CGWindowListCreateImage(CGRectNull, kCGWindowListOptionIncludingWindow,
-		windowID, kCGWindowImageBoundsIgnoreFraming);
+		(CGWindowID)windowID, kCGWindowImageBoundsIgnoreFraming);
 	if (!image) return -1;
 
 	int ok = goax_write_png(image, path);
@@ -326,15 +395,34 @@ static void goax_request_screen_access(void) {
 	CGRequestScreenCaptureAccess();
 }
 
-static int goax_match_score(const char *owner, const char *name) {
-	if (strcasecmp(owner, name) == 0) return 2;
-
-	size_t n = strlen(name);
-	for (const char *p = owner; *p; p++) {
-		if (strncasecmp(p, name, n) == 0) return 1;
+static int goax_is_helper(const char *owner) {
+	if (strcasestr(owner, "AppEx") || strcasestr(owner, "Helper") || strcasestr(owner, "WebContent")) {
+		return 1;
 	}
 
 	return 0;
+}
+
+static int goax_match_score(const char *owner, const char *name) {
+	int score = 0;
+
+	if (strcasecmp(owner, name) == 0) {
+		score = 2;
+	} else {
+		size_t n = strlen(name);
+		for (const char *p = owner; *p; p++) {
+			if (strncasecmp(p, name, n) == 0) {
+				score = 1;
+				break;
+			}
+		}
+	}
+
+	if (score > 0 && goax_is_helper(owner)) {
+		score = 1;
+	}
+
+	return score;
 }
 
 static uintptr_t goax_find_pid(const char *name) {
@@ -386,6 +474,19 @@ static int goax_activate(uintptr_t pid) {
 	return (int)err;
 }
 
+static uintptr_t goax_element_at(uintptr_t pid, double x, double y) {
+	AXUIElementRef app = AXUIElementCreateApplication((pid_t)pid);
+	if (!app) return 0;
+
+	AXUIElementRef element = NULL;
+	AXError err = AXUIElementCopyElementAtPosition(app, (float)x, (float)y, &element);
+	CFRelease(app);
+
+	if (err != kAXErrorSuccess) return 0;
+
+	return (uintptr_t)element;
+}
+
 static int goax_focused(uintptr_t h) {
 	return goax_copy_bool(h, "AXFocused");
 }
@@ -407,20 +508,21 @@ static int goax_type_bool(CFTypeRef value) {
 }
 
 static int goax_bulk(uintptr_t h, char **role, char **title, char **desc, char **value,
-	double *x, double *y, double *w, double *hgt, int *enabled, int *focused, int *selected) {
-	CFStringRef items[9] = {
+	char **identifier, double *x, double *y, double *w, double *hgt,
+	int *enabled, int *focused, int *selected) {
+	CFStringRef items[10] = {
 		CFSTR("AXRole"), CFSTR("AXTitle"), CFSTR("AXDescription"), CFSTR("AXValue"),
 		CFSTR("AXPosition"), CFSTR("AXSize"), CFSTR("AXEnabled"), CFSTR("AXFocused"),
-		CFSTR("AXSelected")
+		CFSTR("AXSelected"), CFSTR("AXIdentifier")
 	};
 
-	CFArrayRef names = CFArrayCreate(kCFAllocatorDefault, (const void **)items, 9, &kCFTypeArrayCallBacks);
+	CFArrayRef names = CFArrayCreate(kCFAllocatorDefault, (const void **)items, 10, &kCFTypeArrayCallBacks);
 	CFArrayRef arr = NULL;
 	AXError err = AXUIElementCopyMultipleAttributeValues((AXUIElementRef)h, names, 0, &arr);
 	CFRelease(names);
 
 	if (err != kAXErrorSuccess || !arr) return (int)err;
-	if (CFArrayGetCount(arr) < 9) {
+	if (CFArrayGetCount(arr) < 10) {
 		CFRelease(arr);
 
 		return -2;
@@ -430,6 +532,7 @@ static int goax_bulk(uintptr_t h, char **role, char **title, char **desc, char *
 	*title = goax_type_cstr(CFArrayGetValueAtIndex(arr, 1));
 	*desc = goax_type_cstr(CFArrayGetValueAtIndex(arr, 2));
 	*value = goax_type_cstr(CFArrayGetValueAtIndex(arr, 3));
+	*identifier = goax_type_cstr(CFArrayGetValueAtIndex(arr, 9));
 
 	*x = 0;
 	*y = 0;
@@ -469,18 +572,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"math/rand/v2"
 	"os"
+	"os/exec"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
 )
 
 type axBackend struct {
-	mu      sync.Mutex
-	app     C.uintptr_t
-	refs    map[string]C.uintptr_t
-	counter int
-	pid     C.uintptr_t
+	mu          sync.Mutex
+	app         C.uintptr_t
+	refs        map[string]C.uintptr_t
+	counter     int
+	pid         C.uintptr_t
+	windowID    uint32
+	windowIDPID C.uintptr_t
+	hitRefs     []string
 }
 
 // NewOSBackend returns the macOS Accessibility backend.
@@ -604,6 +714,11 @@ func (b *axBackend) Snapshot(ctx context.Context, w *Window, opts ScanOptions) (
 		win = C.goax_at(wins, 0)
 	}
 
+	var wx, wy, ww, wh C.double
+	C.goax_geometry(win, &wx, &wy, &ww, &wh)
+	b.windowID = uint32(C.goax_window_id_for(pid, wx, wy, ww, wh))
+	b.windowIDPID = pid
+
 	budget := opts.MaxNodes
 	if budget <= 0 {
 		budget = scanBudget
@@ -705,17 +820,18 @@ func reverseChildren(node *Node) {
 
 func (b *axBackend) nodeAttrs(id string, h C.uintptr_t, depth int) Node {
 	node := Node{ID: id}
-	var role, title, desc, value *C.char
+	var role, title, desc, value, identifier *C.char
 	var x, y, width, height C.double
 	var enabled, focused, selected C.int
 
-	if C.goax_bulk(h, &role, &title, &desc, &value, &x, &y, &width, &height,
+	if C.goax_bulk(h, &role, &title, &desc, &value, &identifier, &x, &y, &width, &height,
 		&enabled, &focused, &selected) != 0 {
 		return node
 	}
 
 	node.Role = takeCString(role)
 	node.Name = takeCString(title)
+	node.Identifier = takeCString(identifier)
 	description := takeCString(desc)
 	valueText := takeCString(value)
 	interactive := interactiveRole(node.Role)
@@ -791,6 +907,245 @@ func (b *axBackend) actionsLocked(h C.uintptr_t) []string {
 	}
 
 	return out
+}
+
+func (b *axBackend) Synthesize(ctx context.Context, pid int, event SyntheticEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	expected := C.uintptr_t(pid)
+	if expected == 0 {
+		expected = b.pid
+	}
+
+	if expected != 0 && C.goax_frontmost_pid() != expected {
+		front := takeCString(C.goax_app_name(C.goax_frontmost_pid()))
+
+		return fmt.Errorf("%w: target pid %d, frontmost %q; call computer_activate",
+			ErrAppChanged, int(expected), front)
+	}
+
+	switch event.Kind {
+	case "click":
+		C.goax_click(C.double(event.X), C.double(event.Y))
+
+		return nil
+	case "scroll":
+		C.goax_scroll_at(C.double(event.X), C.double(event.Y), C.int(-event.Delta), C.int(-event.DeltaX))
+
+		return nil
+	case "drag":
+		return b.dragLocked(ctx, event)
+	case "key":
+		code, flags, err := goaxParseCombo(event.Combo)
+		if err != nil {
+			return err
+		}
+
+		C.goax_key(C.uint16_t(code), C.uint64_t(flags))
+
+		return nil
+	case "paste":
+		previous, readErr := exec.CommandContext(ctx, "pbpaste").Output()
+		if err := clipboardWrite(ctx, event.Text); err != nil {
+			return err
+		}
+
+		C.goax_key(9, 1<<20)
+
+		select {
+		case <-ctx.Done():
+		case <-time.After(150 * time.Millisecond):
+		}
+
+		if readErr == nil {
+			restoreCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = clipboardWrite(restoreCtx, string(previous))
+		}
+
+		return nil
+	default:
+		return fmt.Errorf("computer: unknown synthetic event %q", event.Kind)
+	}
+}
+
+var goaxKeyCodes = map[string]uint16{
+	"a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+	"b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
+	"1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25,
+	"7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33,
+	"i": 34, "p": 35, "return": 36, "enter": 36, "l": 37, "j": 38, "'": 39,
+	"k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47,
+	"tab": 48, "space": 49, "`": 50, "delete": 51, "backspace": 51, "escape": 53, "esc": 53,
+	"home": 115, "end": 119, "pageup": 116, "pagedown": 121,
+	"left": 123, "right": 124, "down": 125, "up": 126,
+	"f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
+	"f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+}
+
+func goaxParseCombo(combo string) (uint16, uint64, error) {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(combo)), "+")
+	key := parts[len(parts)-1]
+	if key == "" {
+		return 0, 0, fmt.Errorf("computer: empty key combo")
+	}
+
+	code, ok := goaxKeyCodes[key]
+	if !ok {
+		return 0, 0, fmt.Errorf("computer: unknown key %q", key)
+	}
+
+	var flags uint64
+	for _, mod := range parts[:len(parts)-1] {
+		switch strings.TrimSpace(mod) {
+		case "cmd", "command", "meta":
+			flags |= 1 << 20
+		case "shift":
+			flags |= 1 << 17
+		case "alt", "option", "opt":
+			flags |= 1 << 19
+		case "ctrl", "control":
+			flags |= 1 << 18
+		default:
+			return 0, 0, fmt.Errorf("computer: unknown modifier %q", mod)
+		}
+	}
+
+	return code, flags, nil
+}
+
+func (b *axBackend) dragLocked(ctx context.Context, event SyntheticEvent) error {
+	steps := event.Steps
+	if steps <= 0 {
+		steps = 20
+	}
+
+	if steps > 200 {
+		steps = 200
+	}
+
+	duration := time.Duration(event.Millis) * time.Millisecond
+	if duration <= 0 {
+		duration = 300 * time.Millisecond
+	}
+
+	if duration > 5*time.Second {
+		duration = 5 * time.Second
+	}
+
+	delay := duration / time.Duration(steps)
+	if delay <= 0 {
+		delay = time.Millisecond
+	}
+
+	x, y := event.X, event.Y
+	C.goax_mouse_event(0, C.double(x), C.double(y))
+
+	defer func() {
+		C.goax_mouse_event(2, C.double(x), C.double(y))
+	}()
+
+	hold := 20 * time.Millisecond
+	if event.Human {
+		hold = time.Duration(80+rand.IntN(70)) * time.Millisecond
+	}
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(hold):
+	}
+
+	for i := 1; i <= steps; i++ {
+		progress := float64(i) / float64(steps)
+		if event.Human {
+			progress = easeInOut(progress)
+		}
+
+		x = int(math.Round(float64(event.X) + (float64(event.ToX)-float64(event.X))*progress))
+		y = int(math.Round(float64(event.Y) + (float64(event.ToY)-float64(event.Y))*progress))
+
+		if event.Human {
+			x += rand.IntN(3) - 1
+			y += rand.IntN(3) - 1
+		}
+
+		C.goax_mouse_event(1, C.double(x), C.double(y))
+
+		stepDelay := delay
+		if event.Human {
+			stepDelay += time.Duration(rand.IntN(8)) * time.Millisecond
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(stepDelay):
+		}
+	}
+
+	return nil
+}
+
+func easeInOut(t float64) float64 {
+	if t < 0.5 {
+		return 4 * t * t * t
+	}
+
+	f := -2*t + 2
+
+	return 1 - f*f*f/2
+}
+
+func clipboardWrite(ctx context.Context, text string) error {
+	command := exec.CommandContext(ctx, "pbcopy")
+	command.Stdin = strings.NewReader(text)
+
+	return command.Run()
+}
+
+func (b *axBackend) ElementAt(ctx context.Context, pid, x, y int) (*Node, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	h := C.goax_element_at(C.uintptr_t(pid), C.double(x), C.double(y))
+	if h == 0 {
+		return nil, ErrElementNotFound
+	}
+
+	b.mu.Lock()
+	id := b.registerHitLocked(h)
+	node := b.nodeAttrs(id, h, 0)
+	b.mu.Unlock()
+
+	return &node, nil
+}
+
+// registerHitLocked records an already-retained hit-test handle, bounding the
+// number of refs kept for repeated ElementAt/OCR calls.
+func (b *axBackend) registerHitLocked(h C.uintptr_t) string {
+	b.counter++
+	id := fmt.Sprintf("n%d", b.counter)
+	b.refs[id] = h
+	b.hitRefs = append(b.hitRefs, id)
+
+	if len(b.hitRefs) > 200 {
+		oldest := b.hitRefs[0]
+		b.hitRefs = b.hitRefs[1:]
+
+		if handle, ok := b.refs[oldest]; ok {
+			C.goax_release(handle)
+			delete(b.refs, oldest)
+		}
+	}
+
+	return id
 }
 
 func (b *axBackend) Perform(ctx context.Context, ref, action string, args map[string]any) error {
@@ -878,47 +1233,85 @@ func (b *axBackend) clickLocked(h C.uintptr_t, ref string) error {
 	return nil
 }
 
-func (b *axBackend) Screenshot(ctx context.Context, w *Window) ([]byte, string, error) {
+func (b *axBackend) Screenshot(ctx context.Context, w *Window) ([]byte, string, *Rect, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 
 	if C.goax_screen_access() == 0 {
 		C.goax_request_screen_access()
-		return nil, "", errors.New(
+		return nil, "", nil, errors.New(
 			"computer: screen recording permission is not granted; enable it in System Settings and retry")
 	}
 
 	file, err := os.CreateTemp("", "computer-shot-*.png")
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 
 	path := file.Name()
 	file.Close()
 	defer os.Remove(path)
 
-	pid := C.uintptr_t(0)
+	targetPID := C.uintptr_t(0)
 	if w != nil {
-		pid = C.uintptr_t(w.PID)
+		targetPID = C.uintptr_t(w.PID)
 	}
 
-	if pid == 0 {
-		pid = C.goax_frontmost_pid()
+	if targetPID == 0 {
+		targetPID = C.goax_frontmost_pid()
+	}
+
+	b.mu.Lock()
+	id := b.windowID
+	idPID := b.windowIDPID
+	b.mu.Unlock()
+
+	if idPID != targetPID {
+		id = uint32(C.goax_window_id_for(targetPID, 0, 0, 0, 0))
+	}
+
+	if id == 0 {
+		id = uint32(C.goax_window_id_for(targetPID, 0, 0, 0, 0))
+	}
+
+	if id == 0 {
+		return nil, "", nil, fmt.Errorf("computer: no capturable window")
 	}
 
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
-	if code := C.goax_capture_window(pid, cpath); code != 0 {
-		return nil, "", fmt.Errorf("computer: no capturable window for pid %d (code %d)", int(pid), int(code))
+
+	code := C.goax_capture_id(C.uintptr_t(id), cpath)
+	if code != 0 {
+		retry := uint32(C.goax_window_id_for(targetPID, 0, 0, 0, 0))
+		if retry != 0 && retry != id {
+			id = retry
+			code = C.goax_capture_id(C.uintptr_t(id), cpath)
+		}
 	}
+
+	if code != 0 {
+		return nil, "", nil, fmt.Errorf("computer: capture window %d failed (code %d)", id, int(code))
+	}
+
+	b.mu.Lock()
+	b.windowID = id
+	b.windowIDPID = targetPID
+	b.mu.Unlock()
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 
-	return data, "image/png", nil
+	var rx, ry, rw, rh C.double
+	var bounds *Rect
+	if C.goax_window_bounds(C.uintptr_t(id), &rx, &ry, &rw, &rh) != 0 {
+		bounds = &Rect{X: float64(rx), Y: float64(ry), W: float64(rw), H: float64(rh)}
+	}
+
+	return data, "image/png", bounds, nil
 }
 
 func (b *axBackend) resetLocked() {
@@ -927,6 +1320,7 @@ func (b *axBackend) resetLocked() {
 	}
 
 	b.refs = map[string]C.uintptr_t{}
+	b.hitRefs = nil
 	if b.app != 0 {
 		C.goax_release(b.app)
 		b.app = 0

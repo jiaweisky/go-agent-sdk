@@ -58,7 +58,7 @@ CMDS := agentd
 CMD_BINARIES := $(addprefix $(BIN)/,$(addsuffix $(EXE),$(CMDS)))
 GO_SOURCES := $(shell find . -name '*.go' -not -path './bin/*')
 
-.PHONY: all examples cmds chat a2a-embedded agentd fmt fmt-check vet test lint golangci check-boundary release clean version FORCE
+.PHONY: all examples cmds chat fixture visionocr a2a-embedded agentd fmt fmt-check vet test lint golangci check-boundary release clean version FORCE
 
 all: examples cmds
 
@@ -94,6 +94,17 @@ $(BIN)/%$(EXE): $(GO_SOURCES) go.mod go.sum
 CHAT_FLAGS ?= --yolo
 chat: $(BIN)/chat$(EXE)
 	$(BIN)/chat$(EXE) -C examples/chat $(CHAT_FLAGS)
+
+# Build the macOS fixture app used by the opt-in E2E test (COMPUTER_E2E=1).
+# macOS only; not needed for normal chat use.
+fixture:
+	@mkdir -p $(BIN)
+	swiftc -o $(BIN)/fixtureapp testdata/fixtureapp/main.swift
+
+# Build the macOS OCR helper used by computer_ocr. macOS only.
+visionocr:
+	@mkdir -p $(BIN)
+	swiftc -O -o $(BIN)/visionocr cmd/visionocr/main.swift -framework Vision -framework AppKit
 
 # Run the embedded-A2A example: it walks through multi-turn context and an
 # input-required round trip, then keeps serving until Ctrl+C.

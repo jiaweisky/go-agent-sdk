@@ -78,8 +78,9 @@ type chat struct {
 	async bool
 	// computer is the desktop controller behind the computer_* tools; it is nil
 	// when the platform has no backend (computerErr explains why).
-	computer    *computer.Controller
-	computerErr error
+	computer         *computer.Controller
+	computerErr      error
+	computerReminder string
 	// quit is set by /exit so chatLoop leaves the REPL.
 	quit bool
 }

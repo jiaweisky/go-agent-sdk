@@ -18,6 +18,12 @@ func agentTempDir(root string) string {
 	return filepath.Join(os.TempDir(), "go-agent-sdk", util.HashFastString(root))
 }
 
+// TempDir returns the temporary directory the model is told to prefer and that
+// spawned commands inherit for the given state root.
+func TempDir(root string) string {
+	return agentTempDir(root)
+}
+
 // tempEnvProcess injects the SDK state temp directory into every spawned
 // command (TMPDIR, plus TEMP/TMP on Windows) so tool subprocesses keep their
 // scratch under the state root instead of the system temp directory. It wraps

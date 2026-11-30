@@ -97,7 +97,7 @@ func (c *chat) resumeCommand(id string) {
 // sessionConfig is the base config for sessions the chat creates or resumes: the
 // build agent plus the session hooks.
 func (c *chat) sessionConfig() *agent.SessionConfig {
-	return &agent.SessionConfig{Agent: c.defaultAgentName(), Hooks: newSessionHooks(c.console)}
+	return &agent.SessionConfig{Agent: c.defaultAgentName(), Hooks: newSessionHooks(c.console, c.computerReminder)}
 }
 
 // replaceSession points the renderer at next and closes the previous live
@@ -165,7 +165,9 @@ func resolveSession(sessions []agent.SessionInfo, arg string) (string, bool) {
 		return "", false
 	}
 	for _, info := range sessions {
-		if info.ID == arg || strings.HasPrefix(info.ID, arg) {
+		short := strings.TrimPrefix(info.ID, "ses_")
+		if info.ID == arg || short == arg ||
+			strings.HasPrefix(info.ID, arg) || strings.HasPrefix(short, arg) {
 			return info.ID, true
 		}
 	}

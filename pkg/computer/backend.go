@@ -13,6 +13,23 @@ type Window struct {
 	Title    string `json:"title,omitempty"`
 }
 
+// SyntheticEvent is a low-level input event for elements the accessibility tree
+// does not expose.
+type SyntheticEvent struct {
+	Kind   string `json:"kind"`             // click, scroll, key, paste or drag
+	X      int    `json:"x,omitempty"`      // global screen point for click/scroll/drag
+	Y      int    `json:"y,omitempty"`      // global screen point for click/scroll/drag
+	Delta  int    `json:"delta,omitempty"`  // vertical scroll lines, positive down
+	DeltaX int    `json:"deltaX,omitempty"` // horizontal scroll lines, positive right
+	ToX    int    `json:"toX,omitempty"`    // drag end point
+	ToY    int    `json:"toY,omitempty"`    // drag end point
+	Steps  int    `json:"steps,omitempty"`  // drag interpolation steps
+	Millis int    `json:"millis,omitempty"` // drag duration in milliseconds
+	Human  bool   `json:"human,omitempty"`  // eased, jittered trajectory
+	Combo  string `json:"combo,omitempty"`  // key combo, for example cmd+f
+	Text   string `json:"text,omitempty"`   // text for the paste kind
+}
+
 // ScanOptions bounds one accessibility-tree traversal.
 type ScanOptions struct {
 	// MaxNodes caps how many elements are read per snapshot.
@@ -26,8 +43,10 @@ type Backend interface {
 	Find(ctx context.Context, app string) (*Window, error)
 	Activate(ctx context.Context, pid int) error
 	Snapshot(ctx context.Context, w *Window, opts ScanOptions) (*Scene, error)
+	ElementAt(ctx context.Context, pid, x, y int) (*Node, error)
+	Synthesize(ctx context.Context, pid int, event SyntheticEvent) error
 	Perform(ctx context.Context, ref, action string, args map[string]any) error
-	Screenshot(ctx context.Context, w *Window) ([]byte, string, error)
+	Screenshot(ctx context.Context, w *Window) ([]byte, string, *Rect, error)
 }
 
 var (
@@ -50,4 +69,10 @@ var (
 	ErrAppNotFound = errors.New("computer: app not running")
 	// ErrTimeout reports that WaitFor's deadline expired.
 	ErrTimeout = errors.New("computer: wait timed out")
+	// ErrNoRoute reports that no usable route matches a goal.
+	ErrNoRoute = errors.New("computer: no route for goal")
+	// ErrNoProfile reports that no curated profile matches an app.
+	ErrNoProfile = errors.New("computer: no profile for app")
+	// ErrNoVision reports that OCR is not configured.
+	ErrNoVision = errors.New("computer: no vision provider")
 )

@@ -3,8 +3,10 @@ package computer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/jiaweisky/go-agent-sdk/pkg/agent"
@@ -25,10 +27,24 @@ func (c *Controller) Tools() []agent.Tool {
 	return []agent.Tool{
 		c.observeTool(),
 		c.findTool(),
+		c.elementAtTool(),
 		c.activateTool(),
+		c.launchTool(),
+		c.ocrTool(),
 		c.actTool(),
+		c.clickAtTool(),
+		c.dragAtTool(),
+		c.scrollAtTool(),
+		c.sliderSolveTool(),
+		c.pickIconsTool(),
+		c.keyTool(),
+		c.typeTool(),
 		c.waitTool(),
 		c.screenshotTool(),
+		c.routesTool(),
+		c.runRouteTool(),
+		c.repairTool(),
+		c.profileTool(),
 	}
 }
 
@@ -69,13 +85,14 @@ func bounded(ctx context.Context, timeout time.Duration) (context.Context, conte
 }
 
 type observeInput struct {
-	App string `json:"app,omitempty" jsonschema:"App name to observe even when it is in the background; empty observes the frontmost window."`
+	App string `json:"app,omitempty" jsonschema:"App to observe in the background; empty observes the frontmost."`
 }
 
 func (c *Controller) observeTool() agent.Tool {
 	return define("computer_observe",
 		"Observe a window and return its accessibility tree: app, window, input mode and nodes. "+
-			"Pass app to inspect a background app without stealing focus.",
+			"Pass app to inspect a background app without stealing focus. If a named app has no accessible "+
+			"window, call computer_activate or computer_launch, or observe the frontmost window.",
 		func(ctx context.Context, in observeInput) (*Scene, error) {
 			ctx, cancel := bounded(ctx, observeTimeout)
 			defer cancel()
@@ -85,7 +102,7 @@ func (c *Controller) observeTool() agent.Tool {
 }
 
 type activateInput struct {
-	App string `json:"app,omitempty" jsonschema:"App name to bring to the front; empty activates the last observed target."`
+	App string `json:"app,omitempty" jsonschema:"App to activate; empty activates the last target."`
 }
 
 type activateOutput struct {
@@ -96,8 +113,8 @@ type activateOutput struct {
 
 func (c *Controller) activateTool() agent.Tool {
 	return define("computer_activate",
-		"Bring an app to the front. computer_act refuses when the target app is not frontmost, so call this first "+
-			"after the user or another app steals focus.",
+		"Bring an app to the front. Switching apps clears the observed scene, so call computer_observe after "+
+			"activating a different app before computer_act.",
 		func(ctx context.Context, in activateInput) (activateOutput, error) {
 			ctx, cancel := bounded(ctx, observeTimeout)
 			defer cancel()
@@ -132,17 +149,83 @@ func (c *Controller) findTool() agent.Tool {
 		})
 }
 
+type elementAtInput struct {
+	X int `json:"x" jsonschema:"Screen x coordinate in points."`
+	Y int `json:"y" jsonschema:"Screen y coordinate in points."`
+}
+
+func (c *Controller) elementAtTool() agent.Tool {
+	return define("computer_element_at",
+		"Resolve a global screen point (points) to the element under it; returns a ref usable with computer_act. "+
+			"Use computer_screenshot's window/scale to convert image pixels to points.",
+		func(ctx context.Context, in elementAtInput) (*Node, error) {
+			ctx, cancel := bounded(ctx, observeTimeout)
+			defer cancel()
+
+			return c.ElementAt(ctx, in.X, in.Y)
+		})
+}
+
+type launchInput struct {
+	App string `json:"app" jsonschema:"App name to launch."`
+}
+
+type launchOutput struct {
+	OK  bool   `json:"ok"`
+	App string `json:"app"`
+	PID int    `json:"pid"`
+}
+
+func (c *Controller) launchTool() agent.Tool {
+	tool := define("computer_launch",
+		"Launch an app that is not running, wait for its window, and target it. "+
+			"Use it when computer_observe reports that the app is not running.",
+		func(ctx context.Context, in launchInput) (launchOutput, error) {
+			ctx, cancel := bounded(ctx, observeTimeout)
+			defer cancel()
+
+			window, err := c.Launch(ctx, in.App)
+			if err != nil {
+				return launchOutput{}, err
+			}
+
+			return launchOutput{OK: true, App: window.App, PID: window.PID}, nil
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+type ocrInput struct {
+	Limit int `json:"limit,omitempty" jsonschema:"Maximum candidates; defaults to 30."`
+}
+
+func (c *Controller) ocrTool() agent.Tool {
+	return define("computer_ocr",
+		"OCR the target window and return text candidates with global points and accessible refs. "+
+			"Use it when the accessibility tree is thin (inputMode vision/hybrid).",
+		func(ctx context.Context, in ocrInput) ([]Candidate, error) {
+			ctx, cancel := bounded(ctx, observeTimeout)
+			defer cancel()
+
+			return c.OCR(ctx, in.Limit)
+		})
+}
+
 type actInput struct {
 	Ref    string `json:"ref" jsonschema:"Element ref from computer_observe or computer_find."`
 	Action string `json:"action" jsonschema:"One of press, focus, setValue or scroll."`
 	Value  string `json:"value,omitempty" jsonschema:"Text for setValue."`
 	Delta  int    `json:"delta,omitempty" jsonschema:"Scroll amount: positive scrolls down, negative up."`
+	Goal   string `json:"goal,omitempty" jsonschema:"Optional goal; same-goal actions form a route."`
 }
 
 func (c *Controller) actTool() agent.Tool {
 	tool := define("computer_act",
 		"Perform an action on an element, then re-observe and return the scene diff. "+
-			"The target app must still be frontmost; call computer_activate first if focus moved.",
+			"The target app must still be frontmost; if focus or the app changed, call computer_activate "+
+			"and then computer_observe before acting. Pass goal for multi-step tasks so verified actions "+
+			"form a reusable route; when verified is false, re-observe before continuing.",
 		func(ctx context.Context, in actInput) (*ActResult, error) {
 			if err := validateAction(in.Action); err != nil {
 				return nil, err
@@ -160,7 +243,7 @@ func (c *Controller) actTool() agent.Tool {
 			ctx, cancel := bounded(ctx, actTimeout)
 			defer cancel()
 
-			return c.Act(ctx, in.Ref, in.Action, args)
+			return c.ActWithGoal(ctx, in.Ref, in.Action, args, in.Goal)
 		})
 	tool.Permission = PermissionAction
 
@@ -174,6 +257,419 @@ func validateAction(action string) error {
 	default:
 		return fmt.Errorf("computer: unknown action %q", action)
 	}
+}
+
+type clickAtInput struct {
+	X    int    `json:"x" jsonschema:"Global screen x in points."`
+	Y    int    `json:"y" jsonschema:"Global screen y in points."`
+	Goal string `json:"goal,omitempty" jsonschema:"Optional goal label; actions with the same goal form a route."`
+}
+
+type syntheticOutput struct {
+	OK      bool   `json:"ok"`
+	Status  string `json:"status,omitempty"`
+	Message string `json:"message,omitempty"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+func (c *Controller) clickAtTool() agent.Tool {
+	tool := define("computer_click_at",
+		"Click a global screen point (points). The target is activated automatically when it lost focus; "+
+			"use computer_screenshot's window/scale to map image pixels to points.",
+		func(ctx context.Context, in clickAtInput) (syntheticOutput, error) {
+			ctx, cancel := bounded(ctx, actTimeout)
+			defer cancel()
+
+			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{Kind: "click", X: in.X, Y: in.Y}, in.Goal)
+
+			return syntheticOutput{OK: err == nil}, err
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+type dragAtInput struct {
+	FromX          int    `json:"fromX" jsonschema:"Global screen x in points where the drag starts."`
+	FromY          int    `json:"fromY" jsonschema:"Global screen y in points where the drag starts."`
+	ToX            int    `json:"toX" jsonschema:"Global screen x in points where the drag ends."`
+	ToY            int    `json:"toY" jsonschema:"Global screen y in points where the drag ends."`
+	Steps          int    `json:"steps,omitempty" jsonschema:"Interpolation steps; defaults to 20."`
+	DurationMillis int    `json:"durationMillis,omitempty" jsonschema:"Drag duration in milliseconds; defaults to 300."`
+	Goal           string `json:"goal,omitempty" jsonschema:"Optional goal; same-goal actions form a route."`
+}
+
+func (c *Controller) dragAtTool() agent.Tool {
+	tool := define("computer_drag_at",
+		"Press the left mouse button at (fromX,fromY), drag to (toX,toY), and release. "+
+			"Use it for slider puzzles and drag targets; the target is activated automatically when it lost focus.",
+		func(ctx context.Context, in dragAtInput) (syntheticOutput, error) {
+			ctx, cancel := bounded(ctx, actTimeout)
+			defer cancel()
+
+			hadCaptcha := c.captchaVisible(ctx)
+
+			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{
+				Kind:   "drag",
+				X:      in.FromX,
+				Y:      in.FromY,
+				ToX:    in.ToX,
+				ToY:    in.ToY,
+				Steps:  in.Steps,
+				Millis: in.DurationMillis,
+			}, in.Goal)
+			if err != nil {
+				return syntheticOutput{}, err
+			}
+
+			status := CaptchaDispatched
+			message := ""
+			if hadCaptcha {
+				status, message = c.captchaStatus(ctx)
+			}
+
+			hint := captchaHint(status)
+			if status == CaptchaRejected || status == CaptchaFailed {
+				steps := in.Steps
+				if steps <= 0 {
+					steps = 20
+				}
+				if steps > 200 {
+					steps = 200
+				}
+
+				millis := in.DurationMillis
+				if millis <= 0 {
+					millis = 300
+				}
+				if millis > 5000 {
+					millis = 5000
+				}
+
+				hint = fmt.Sprintf("drag (%d,%d)->(%d,%d), steps=%d, durationMillis=%d; %s",
+					in.FromX, in.FromY, in.ToX, in.ToY, steps, millis, hint)
+			}
+
+			return syntheticOutput{OK: true, Status: status, Message: message, Hint: hint}, nil
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+type sliderSolveInput struct {
+	X              float64         `json:"x,omitempty" jsonschema:"Puzzle image x; auto-detected."`
+	Y              float64         `json:"y,omitempty" jsonschema:"Puzzle image y; auto-detected."`
+	W              float64         `json:"w,omitempty" jsonschema:"Puzzle image width; auto-detected."`
+	H              float64         `json:"h,omitempty" jsonschema:"Puzzle image height; auto-detected."`
+	Dialog         *iconRectInput  `json:"dialog,omitempty" jsonschema:"Captcha dialog rect; narrows auto-detection."`
+	Track          *iconRectInput  `json:"track,omitempty" jsonschema:"Slider bar region (thumb + groove)."`
+	Piece          *iconPointInput `json:"piece,omitempty" jsonschema:"Piece centre in global points (fallback)."`
+	Gap            *iconPointInput `json:"gap,omitempty" jsonschema:"Gap centre in global points (fallback)."`
+	Steps          int             `json:"steps,omitempty" jsonschema:"Drag steps; default 30."`
+	DurationMillis int             `json:"durationMillis,omitempty" jsonschema:"Drag duration in ms; default 700."`
+	Goal           string          `json:"goal,omitempty" jsonschema:"Optional goal label for the drag route."`
+}
+
+func (c *Controller) sliderSolveTool() agent.Tool {
+	tool := define("computer_slider_solve",
+		"Solve a slider puzzle. The puzzle image, track, piece, and gap are auto-detected; pass `piece` and `gap` "+
+			"points (from a screenshot) when the outline/ghost piece is not detected. Computes the thumb drag with "+
+			"the correct gain and performs a human-like drag.",
+		func(ctx context.Context, in sliderSolveInput) (*SliderResult, error) {
+			ctx, cancel := bounded(ctx, actTimeout)
+			defer cancel()
+
+			if (in.Piece == nil) != (in.Gap == nil) {
+				return &SliderResult{
+					Status: "invalid_arguments",
+					Hint:   "pass both `piece` and `gap` global points, or neither",
+				}, nil
+			}
+
+			var dialog *Rect
+			if in.Dialog != nil {
+				dialog = &Rect{X: in.Dialog.X, Y: in.Dialog.Y, W: in.Dialog.W, H: in.Dialog.H}
+			}
+
+			region := Rect{X: in.X, Y: in.Y, W: in.W, H: in.H}
+			auto := false
+
+			if region.W <= 0 || region.H <= 0 {
+				detected, detectErr := c.detectCaptchaImage(ctx, dialog)
+				if detectErr != nil {
+					return sliderDetectionResult(detectErr, region, true), nil
+				}
+
+				region = detected
+				auto = true
+			}
+
+			var track *Rect
+			if in.Track != nil {
+				track = &Rect{X: in.Track.X, Y: in.Track.Y, W: in.Track.W, H: in.Track.H}
+			}
+
+			var result *SliderResult
+			var err error
+
+			if in.Piece != nil && in.Gap != nil {
+				result, err = c.SliderTargetPoints(ctx, region, track,
+					Point{X: int(in.Piece.X), Y: int(in.Piece.Y)},
+					Point{X: int(in.Gap.X), Y: int(in.Gap.Y)})
+			} else if track != nil {
+				result, err = c.SliderTargetTrack(ctx, region, *track)
+			} else {
+				result, err = c.SliderTarget(ctx, region)
+			}
+			if err != nil {
+				return sliderDetectionResult(err, region, auto), nil
+			}
+
+			result.Auto = auto
+
+			if result.Confidence < 0.3 {
+				result.Status = "low_confidence"
+				result.Hint = fmt.Sprintf("detection confidence is low (%.2f); pass the `track` rectangle, "+
+					"tighten the image region to the puzzle photo, and retry; refresh if the puzzle changed",
+					result.Confidence)
+
+				return result, nil
+			}
+
+			steps := in.Steps
+			if steps <= 0 {
+				steps = 30
+			}
+
+			millis := in.DurationMillis
+			if millis <= 0 {
+				millis = 700
+			}
+
+			err = c.SynthesizeWithGoal(ctx, SyntheticEvent{
+				Kind:   "drag",
+				X:      result.From.X,
+				Y:      result.From.Y,
+				ToX:    result.To.X,
+				ToY:    result.To.Y,
+				Steps:  steps,
+				Millis: millis,
+				Human:  true,
+			}, in.Goal)
+			if err != nil {
+				return nil, err
+			}
+
+			result.Dragged = true
+			result.Status, result.Message = c.captchaStatus(ctx)
+			result.Hint = sliderResultHint(result)
+
+			return result, nil
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+type iconRectInput struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
+type iconPointInput struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+type pickIconsInput struct {
+	Icons   []iconRectInput `json:"icons,omitempty" jsonschema:"Title icon templates, in order; auto-detected."`
+	Image   iconRectInput   `json:"image,omitempty" jsonschema:"Puzzle image region; auto-detected."`
+	Dialog  *iconRectInput  `json:"dialog,omitempty" jsonschema:"Captcha dialog rect; narrows auto-detection."`
+	Confirm *iconPointInput `json:"confirm,omitempty" jsonschema:"Confirm button point; auto-detected."`
+}
+
+func (c *Controller) pickIconsTool() agent.Tool {
+	tool := define("computer_pick_icons",
+		"Solve an ordered-icon captcha. The puzzle image, title icon templates, and confirm button are "+
+			"auto-detected; pass `dialog` to narrow the search or `icons`+`image` to override detection.",
+		func(ctx context.Context, in pickIconsInput) (*PickResult, error) {
+			ctx, cancel := bounded(ctx, actTimeout)
+			defer cancel()
+
+			var confirm *Point
+			if in.Confirm != nil {
+				confirm = &Point{X: int(in.Confirm.X), Y: int(in.Confirm.Y)}
+			}
+
+			auto := len(in.Icons) == 0 || in.Image.W <= 0 || in.Image.H <= 0
+			hadCaptcha := true
+			if !auto {
+				hadCaptcha = c.captchaVisible(ctx)
+			}
+
+			var (
+				result *PickResult
+				err    error
+			)
+
+			if auto {
+				var dialog *Rect
+				if in.Dialog != nil {
+					dialog = &Rect{X: in.Dialog.X, Y: in.Dialog.Y, W: in.Dialog.W, H: in.Dialog.H}
+				}
+
+				result, err = c.PickIconsAuto(ctx, dialog, confirm)
+				if err != nil {
+					return nil, err
+				}
+
+				if result.Status == "detection_failed" {
+					return result, nil
+				}
+			} else {
+				templates := make([]Rect, 0, len(in.Icons))
+				for _, item := range in.Icons {
+					templates = append(templates, Rect(item))
+				}
+
+				imageRegion := Rect(in.Image)
+				result, err = c.PickIcons(ctx, templates, imageRegion, confirm)
+				if err != nil {
+					return nil, err
+				}
+			}
+
+			if !result.Clicked {
+				result.Hint = strings.TrimSpace(result.Hint + "; " + pickResultHint(result))
+
+				return result, nil
+			}
+
+			if !result.Confirmed {
+				result.Hint = pickResultHint(result)
+
+				return result, nil
+			}
+
+			if !hadCaptcha {
+				result.Status = CaptchaDispatched
+				result.Hint = pickResultHint(result)
+
+				return result, nil
+			}
+
+			result.Status, result.Message = c.captchaStatus(ctx)
+			result.Hint = pickResultHint(result)
+
+			return result, nil
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+func sliderDetectionResult(err error, region Rect, auto bool) *SliderResult {
+	var detection *DetectionError
+	if errors.As(err, &detection) {
+		return &SliderResult{
+			Status:  "detection_failed",
+			Message: detection.Error(),
+			Hint:    detection.Hint,
+			Region:  region,
+			Auto:    auto,
+		}
+	}
+
+	return &SliderResult{Status: "detection_failed", Message: err.Error(), Region: region, Auto: auto}
+}
+
+type scrollAtInput struct {
+	X      int    `json:"x" jsonschema:"Global screen x in points to scroll over."`
+	Y      int    `json:"y" jsonschema:"Global screen y in points to scroll over."`
+	Delta  int    `json:"delta" jsonschema:"Vertical scroll lines; positive scrolls down, negative up."`
+	DeltaX int    `json:"deltaX,omitempty" jsonschema:"Horizontal scroll lines; positive scrolls right, negative left."`
+	Goal   string `json:"goal,omitempty" jsonschema:"Optional goal label; actions with the same goal form a route."`
+}
+
+func (c *Controller) scrollAtTool() agent.Tool {
+	tool := define("computer_scroll_at",
+		"Scroll at a global screen point. The target is activated automatically when it lost focus.",
+		func(ctx context.Context, in scrollAtInput) (syntheticOutput, error) {
+			ctx, cancel := bounded(ctx, actTimeout)
+			defer cancel()
+
+			err := c.SynthesizeWithGoal(ctx,
+				SyntheticEvent{Kind: "scroll", X: in.X, Y: in.Y, Delta: in.Delta, DeltaX: in.DeltaX}, in.Goal)
+
+			return syntheticOutput{OK: err == nil}, err
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+type keyInput struct {
+	Combo string `json:"combo" jsonschema:"Key combo with modifiers, for example cmd+f, cmd+v or enter."`
+	Goal  string `json:"goal,omitempty" jsonschema:"Optional goal label; actions with the same goal form a route."`
+}
+
+func (c *Controller) keyTool() agent.Tool {
+	tool := define("computer_key",
+		"Send a key combo to the target app (for example cmd+f or cmd+v). The target is activated automatically "+
+			"when it lost focus.",
+		func(ctx context.Context, in keyInput) (syntheticOutput, error) {
+			ctx, cancel := bounded(ctx, actTimeout)
+			defer cancel()
+
+			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{Kind: "key", Combo: in.Combo}, in.Goal)
+
+			return syntheticOutput{OK: err == nil}, err
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+type typeInput struct {
+	Text string `json:"text" jsonschema:"Text to paste into the focused field."`
+	Goal string `json:"goal,omitempty" jsonschema:"Optional goal label; actions with the same goal form a route."`
+}
+
+func (c *Controller) typeTool() agent.Tool {
+	tool := define("computer_type",
+		"Paste text into the focused field (clipboard + cmd+v). The target is activated automatically when it "+
+			"lost focus.",
+		func(ctx context.Context, in typeInput) (syntheticOutput, error) {
+			ctx, cancel := bounded(ctx, actTimeout)
+			defer cancel()
+
+			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{Kind: "paste", Text: in.Text}, in.Goal)
+
+			return syntheticOutput{OK: err == nil}, err
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+type profileInput struct {
+	App string `json:"app,omitempty" jsonschema:"App name; empty uses the last observed target."`
+}
+
+func (c *Controller) profileTool() agent.Tool {
+	return define("computer_profile",
+		"Return the curated profile for an app: notes, shortcuts and named regions.",
+		func(_ context.Context, in profileInput) (*Profile, error) {
+			profile := c.Profile(in.App)
+			if profile == nil {
+				return nil, fmt.Errorf("%w: %s", ErrNoProfile, in.App)
+			}
+
+			return profile, nil
+		})
 }
 
 type waitInput struct {
@@ -204,11 +700,89 @@ func (c *Controller) waitTool() agent.Tool {
 		})
 }
 
+type routesInput struct {
+	App   string `json:"app,omitempty" jsonschema:"App name to list routes for; empty lists all."`
+	Limit int    `json:"limit,omitempty" jsonschema:"Maximum routes; defaults to 20."`
+}
+
+func (c *Controller) routesTool() agent.Tool {
+	return define("computer_routes",
+		"List routes newest first: goal, number of steps, staleness and when they were last verified.",
+		func(_ context.Context, in routesInput) ([]RouteSummary, error) {
+			return c.RouteSummaries(in.App, in.Limit), nil
+		})
+}
+
+type runRouteInput struct {
+	App  string `json:"app,omitempty" jsonschema:"App name to run the route in."`
+	Goal string `json:"goal" jsonschema:"Goal label of the route to replay."`
+}
+
+type runRouteOutput struct {
+	OK    bool   `json:"ok"`
+	App   string `json:"app"`
+	Goal  string `json:"goal"`
+	Steps int    `json:"steps"`
+}
+
+func (c *Controller) runRouteTool() agent.Tool {
+	tool := define("computer_run_route",
+		"Activate the app and replay the most recently verified route for a goal, resolving durable locators step by step.",
+		func(ctx context.Context, in runRouteInput) (runRouteOutput, error) {
+			ctx, cancel := bounded(ctx, 5*time.Minute)
+			defer cancel()
+
+			route, err := c.RouteByGoal(in.App, in.Goal)
+			if err != nil {
+				return runRouteOutput{}, err
+			}
+
+			if err := c.RunRoute(ctx, *route); err != nil {
+				return runRouteOutput{}, err
+			}
+
+			return runRouteOutput{OK: true, App: route.App, Goal: route.Goal, Steps: len(route.Steps)}, nil
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+type repairInput struct {
+	App string `json:"app,omitempty" jsonschema:"App name whose routes to revalidate."`
+}
+
+type repairOutput struct {
+	Repaired int `json:"repaired"`
+	Stale    int `json:"stale"`
+}
+
+func (c *Controller) repairTool() agent.Tool {
+	return define("computer_repair",
+		"Revalidate element-based routes against the current window: refresh the ones whose first step resolves, "+
+			"mark the rest stale. Routes starting with a synthetic step are not revalidated.",
+		func(ctx context.Context, in repairInput) (repairOutput, error) {
+			ctx, cancel := bounded(ctx, actTimeout)
+			defer cancel()
+
+			if in.App != "" {
+				if _, err := c.ObserveApp(ctx, in.App); err != nil {
+					return repairOutput{}, err
+				}
+			}
+
+			repaired, stale, err := c.Repair(ctx)
+
+			return repairOutput{Repaired: repaired, Stale: stale}, err
+		})
+}
+
 type screenshotInput struct{}
 
 func (c *Controller) screenshotTool() agent.Tool {
 	return define("computer_screenshot",
-		"Capture the target window to a managed PNG and return its path.",
+		"Capture the target window to a managed PNG. Returns the window frame, pixel size and scale so "+
+			"image pixels map to global points: point = window.x + pixel/scale.",
 		func(ctx context.Context, _ screenshotInput) (ScreenshotResult, error) {
 			ctx, cancel := bounded(ctx, screenshotTimeout)
 			defer cancel()

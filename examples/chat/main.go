@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/jiaweisky/go-agent-sdk/examples/internal/util"
@@ -36,9 +37,13 @@ func dataDir() string {
 }
 
 func run() error {
-	dir, yolo := parseFlags()
-	if dir != "" {
-		if err := os.Chdir(dir); err != nil {
+	options := parseFlags()
+	if options.continueRecent && options.sessionID != "" {
+		return fmt.Errorf("-c and -s are mutually exclusive")
+	}
+
+	if options.dir != "" {
+		if err := os.Chdir(options.dir); err != nil {
 			return err
 		}
 	}
@@ -52,6 +57,8 @@ func run() error {
 		return err
 	}
 	defer restore()
+
+	cleanOldTemp(agent.TempDir(dataDir()))
 
 	statePath := filepath.Join(dataDir(), "state.json")
 	state := loadState(statePath)
@@ -89,33 +96,59 @@ func run() error {
 			filepath.Join(remoteAgentsDir, "agent", echoAgentName+".md"), reset))
 	}
 
-	controller, controllerErr := computer.New(computer.Options{})
+	graph, graphErr := computer.OpenGraph(filepath.Join(dataDir(), "computer-graph.json"))
+	if graphErr != nil {
+		console.write(fmt.Sprintf("%scomputer history unavailable: %v%s\n", yellow, graphErr, reset))
+	}
+
+	profiles, profileErr := computer.LoadProfiles(
+		filepath.Join(".config", "computer"),
+		filepath.Join(util.ExampleDir(), ".config", "computer"),
+	)
+	if profileErr != nil {
+		console.write(fmt.Sprintf("%scomputer profiles unavailable: %v%s\n", yellow, profileErr, reset))
+	}
+
+	visionPath := filepath.Join(util.ExampleDir(), "..", "..", "bin", "visionocr")
+	var vision computer.Vision
+	if _, err := os.Stat(visionPath); err == nil {
+		if provider, err := computer.NewOCRProvider(visionPath); err == nil {
+			vision = provider
+		}
+	}
+
+	controller, controllerErr := computer.New(computer.Options{Graph: graph, Profiles: profiles, Vision: vision})
 	if controllerErr != nil {
 		console.write(fmt.Sprintf("%scomputer unavailable: %v%s\n", yellow, controllerErr, reset))
 	}
 
-	plugins := examplePlugins(console, yolo, controller)
-	options := append(
-		clientOptions(console, yolo, model, notesURL),
+	plugins := examplePlugins(console, options.yolo, controller)
+	clientOpts := append(
+		clientOptions(console, options.yolo, model, notesURL),
 		util.WithPlugins(plugins),
 		withConfigDir(remoteAgentsDir),
 	)
 
-	client, err := util.Client(util.ExampleDir(), options...)
+	client, err := util.Client(util.ExampleDir(), clientOpts...)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
+	computerReminder := ""
+	if controller != nil {
+		computerReminder = computerTurnReminder
+		if err := client.RegisterAgent(agentName, agent.AgentConfig{System: computerSystemPrompt}); err != nil {
+			console.write(fmt.Sprintf("%scomputer prompt: %v%s\n", yellow, err, reset))
+		}
+	}
+
 	// Reuse the persisted agent when it is still selectable.
 	state.Agent = resolveDefaultAgent(client, state.Agent)
 
-	writeBanner(console, yolo)
+	writeBanner(console, options.yolo)
 
-	session, err := client.CreateSession(ctx, &agent.SessionConfig{
-		Agent: state.Agent,
-		Hooks: newSessionHooks(console),
-	})
+	session, err := resumeOrCreateSession(ctx, client, console, state, options, computerReminder)
 	if err != nil {
 		return err
 	}
@@ -131,20 +164,140 @@ func run() error {
 	renderer.dataRoot = dataDir()
 	renderer.computer = controller
 	renderer.computerErr = controllerErr
+	renderer.computerReminder = computerReminder
 	client.On(renderer.handle)
 
+	defer func() {
+		if renderer.session != nil {
+			console.write(fmt.Sprintf("\n%sResume this session: chat -c (most recent) or chat -s %s%s\n",
+				dim, renderer.session.ID(), reset))
+		}
+	}()
+
 	return chatLoop(ctx, console, renderer)
+}
+
+// resumeOrCreateSession picks the startup session: -s resumes an id (or #n /
+// prefix), -c resumes the most recent top-level session, otherwise it creates a
+// new one.
+func resumeOrCreateSession(ctx context.Context, client *agent.Client, console *console,
+	state chatState, options cliOptions, computerReminder string) (*agent.Session, error) {
+	config := &agent.SessionConfig{Agent: state.Agent, Hooks: newSessionHooks(console, computerReminder)}
+
+	if options.sessionID != "" {
+		session, err := client.ResumeSession(ctx, options.sessionID, config)
+		if err != nil {
+			if sessions, listErr := client.ListSessions(ctx); listErr == nil {
+				roots := make([]agent.SessionInfo, 0, len(sessions))
+				for _, info := range sessions {
+					if info.ParentID == "" {
+						roots = append(roots, info)
+					}
+				}
+
+				if id, ok := resolveSession(roots, options.sessionID); ok {
+					session, err = client.ResumeSession(ctx, id, config)
+				}
+			}
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("resume session %s: %w", options.sessionID, err)
+		}
+
+		console.write(fmt.Sprintf("resumed session %s%s%s\n", cyan, session.ID(), reset))
+
+		return session, nil
+	}
+
+	if options.continueRecent {
+		sessions, err := client.ListSessions(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		latest := latestRootSession(sessions)
+		if latest != nil {
+			session, err := client.ResumeSession(ctx, latest.ID, config)
+			if err != nil {
+				return nil, fmt.Errorf("resume most recent session: %w", err)
+			}
+
+			title := latest.Title
+			if title == "" {
+				title = "(untitled)"
+			}
+
+			console.write(fmt.Sprintf("resumed session %s%s%s (%s)\n", cyan, session.ID(), reset, title))
+
+			return session, nil
+		}
+
+		console.write("(no sessions to continue; starting a new one)\n")
+	}
+
+	session, err := client.CreateSession(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+
+	return session, nil
+}
+
+// latestRootSession returns the newest top-level session. ListSessions is
+// ordered newest first, so the first root is the most recent.
+func latestRootSession(sessions []agent.SessionInfo) *agent.SessionInfo {
+	for i := range sessions {
+		if sessions[i].ParentID == "" {
+			return &sessions[i]
+		}
+	}
+
+	return nil
+}
+
+// cleanOldTemp removes entries older than an hour from the SDK temp directory,
+// so leftover helper scripts are gone without deleting a concurrent instance's
+// fresh scratch files.
+func cleanOldTemp(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+
+	cutoff := time.Now().Add(-time.Hour)
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+
+		_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
+	}
+}
+
+// cliOptions are the chat's command-line options.
+type cliOptions struct {
+	dir            string
+	yolo           bool
+	continueRecent bool
+	sessionID      string
 }
 
 // parseFlags reads the command line. -C runs as if started in the given
 // directory (like git -C): the workspace and the project's .config follow it,
 // while the example's own state and sample config stay next to the example (see
-// util.ExampleDir).
-func parseFlags() (dir string, yolo bool) {
-	flagDir := flag.String("C", "", "run as if started in this directory")
-	flagYolo := flag.Bool("yolo", false, "skip all permission prompts (approve every tool call)")
+// util.ExampleDir). -c continues the most recent session; -s resumes one by id.
+func parseFlags() cliOptions {
+	var options cliOptions
+
+	flag.StringVar(&options.dir, "C", "", "run as if started in this directory")
+	flag.BoolVar(&options.yolo, "yolo", false, "skip all permission prompts (approve every tool call)")
+	flag.BoolVar(&options.continueRecent, "c", false, "continue the most recent session")
+	flag.StringVar(&options.sessionID, "s", "", "resume the session with this id (or #n / id prefix)")
 	flag.Parse()
-	return *flagDir, *flagYolo
+
+	return options
 }
 
 // writeBanner prints the startup banner.
