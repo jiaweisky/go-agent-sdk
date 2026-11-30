@@ -273,11 +273,25 @@ static void goax_mouse_event(int kind, double x, double y) {
 	CFRelease(event);
 }
 
-static void goax_click(double x, double y) {
+static void goax_click(double x, double y, int button) {
 	CGPoint point = CGPointMake(x, y);
 
-	CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, point, kCGMouseButtonLeft);
-	CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseUp, point, kCGMouseButtonLeft);
+	CGEventType downType = kCGEventLeftMouseDown;
+	CGEventType upType = kCGEventLeftMouseUp;
+	CGMouseButton mouseButton = kCGMouseButtonLeft;
+
+	if (button == 1) {
+		downType = kCGEventRightMouseDown;
+		upType = kCGEventRightMouseUp;
+		mouseButton = kCGMouseButtonRight;
+	} else if (button == 2) {
+		downType = kCGEventOtherMouseDown;
+		upType = kCGEventOtherMouseUp;
+		mouseButton = kCGMouseButtonCenter;
+	}
+
+	CGEventRef down = CGEventCreateMouseEvent(NULL, downType, point, mouseButton);
+	CGEventRef up = CGEventCreateMouseEvent(NULL, upType, point, mouseButton);
 
 	CGEventPost(kCGHIDEventTap, down);
 	CGEventPost(kCGHIDEventTap, up);
@@ -931,7 +945,19 @@ func (b *axBackend) Synthesize(ctx context.Context, pid int, event SyntheticEven
 
 	switch event.Kind {
 	case "click":
-		C.goax_click(C.double(event.X), C.double(event.Y))
+		button := 0
+
+		switch strings.ToLower(event.Button) {
+		case "", "left":
+		case "right":
+			button = 1
+		case "middle":
+			button = 2
+		default:
+			return fmt.Errorf("computer: unknown mouse button %q", event.Button)
+		}
+
+		C.goax_click(C.double(event.X), C.double(event.Y), C.int(button))
 
 		return nil
 	case "scroll":
@@ -1168,6 +1194,12 @@ func (b *axBackend) Perform(ctx context.Context, ref, action string, args map[st
 	}
 
 	switch action {
+	case "showMenu":
+		if axPerform(h, "AXShowMenu") == 0 {
+			return nil
+		}
+
+		return fmt.Errorf("computer: showMenu failed for %s", ref)
 	case "press":
 		for _, name := range []string{"AXPress", "AXConfirm", "AXOpen"} {
 			if axPerform(h, name) == 0 {
@@ -1228,7 +1260,7 @@ func (b *axBackend) clickLocked(h C.uintptr_t, ref string) error {
 		return fmt.Errorf("%w: focus moved before click on %s", ErrAppChanged, ref)
 	}
 
-	C.goax_click(x+width/2, y+height/2)
+	C.goax_click(x+width/2, y+height/2, 0)
 
 	return nil
 }

@@ -524,6 +524,7 @@ func buildClient(
 		SubagentDepth:    s.SubagentDepth,
 		TitleAuto:        s.TitleAuto,
 		DropErroredTurns: s.DropErroredTurns == nil || *s.DropErroredTurns,
+		Computer:         s.Computer,
 		Process:          process,
 		FileReadGuard:    readGuard,
 		FileWriteGuard:   writeGuard,
@@ -754,7 +755,12 @@ func buildA2AServer(
 	}
 
 	factoryOpts := []agent.A2AFactoryOption{}
-	if permissions := config.PermissionRuleset(s.InboundPermissions); len(permissions) > 0 {
+	permissions := config.PermissionRuleset(s.InboundPermissions)
+	if len(permissions) == 0 {
+		permissions = agent.DefaultInboundPermissions()
+	}
+	permissions = append(permissions, s.Computer.PermissionRules()...)
+	if len(permissions) > 0 {
 		factoryOpts = append(factoryOpts, agent.WithInboundPermissions(permissions))
 	}
 
@@ -967,6 +973,10 @@ func mediaFileHeadersFor(s config.Server, models []config.ModelConfig, profiles 
 // the restrictive default is kept (the allow is appended to it).
 func httpInboundPermissions(s config.Server) schema.PermissionRuleset {
 	perms := config.PermissionRuleset(s.InboundPermissions)
+	if len(perms) == 0 {
+		perms = agent.DefaultInboundPermissions()
+	}
+	perms = append(perms, s.Computer.PermissionRules()...)
 
 	spoolDir := ""
 	if s.Media != nil && s.Media.Delivery != nil && s.Media.Delivery.Spool != nil && s.Media.Delivery.Spool.Dir != "" {
@@ -975,10 +985,6 @@ func httpInboundPermissions(s config.Server) schema.PermissionRuleset {
 
 	if spoolDir == "" {
 		return perms
-	}
-
-	if len(perms) == 0 {
-		perms = agent.DefaultInboundPermissions()
 	}
 
 	return append(perms, schema.PermissionRule{

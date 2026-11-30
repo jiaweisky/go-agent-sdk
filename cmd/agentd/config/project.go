@@ -28,6 +28,8 @@ type ProjectRequest struct {
 	// Sandbox selects the command-execution seam for the instance's tools (same
 	// shape as a server's). Empty means the SDK pass-through.
 	Sandbox *SandboxConfig `json:"sandbox,omitempty"`
+	// Computer enables optional desktop-control tools. Nil keeps them off.
+	Computer *ComputerConfig `json:"computer,omitempty"`
 	// Readonly marks a read-only lease. Read-only leases share the source
 	// directory and may coexist (several readers); a writable lease is exclusive.
 	// It is therefore mutually exclusive with Isolation.
@@ -61,6 +63,10 @@ func (r ProjectRequest) Validate() error {
 		return fmt.Errorf("project %q: %w", r.Name, err)
 	}
 
+	if err := r.Computer.Validate(); err != nil {
+		return fmt.Errorf("project %q: %w", r.Name, err)
+	}
+
 	if err := ValidateA2APeers(r.Peers); err != nil {
 		return fmt.Errorf("project %q: %w", r.Name, err)
 	}
@@ -88,6 +94,7 @@ func (r ProjectRequest) ToServer(root string) Server {
 		Isolation:          r.Isolation,
 		InboundPermissions: r.InboundPermissions,
 		Sandbox:            r.Sandbox,
+		Computer:           r.Computer,
 		Auth:               r.Auth,
 	}
 }

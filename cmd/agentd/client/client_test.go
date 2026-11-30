@@ -1,10 +1,14 @@
 package client
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jiaweisky/go-agent-sdk/pkg/computer"
 	"github.com/jiaweisky/go-agent-sdk/pkg/schema"
 
 	"github.com/jiaweisky/go-agent-sdk/cmd/agentd/config"
@@ -153,5 +157,117 @@ func TestReferenceSourcesRejectsInvalidType(t *testing.T) {
 	_, err := ReferenceSources([]config.Reference{{Name: "bad", Type: "ftp"}})
 	if err == nil || !strings.Contains(err.Error(), "must be local or git") {
 		t.Fatalf("expected an unknown-type error, got %v", err)
+	}
+}
+
+func TestComputerToolsDisabledByDefault(t *testing.T) {
+	client, err := New(Params{
+		Root:          t.TempDir(),
+		Model:         "test-model",
+		ModelRegistry: testModelRegistry(t),
+	})
+	if err != nil {
+		t.Fatalf("build client: %v", err)
+	}
+	defer client.Close()
+
+	tools, err := client.AgentTools("build", nil)
+	if err != nil {
+		t.Fatalf("AgentTools: %v", err)
+	}
+
+	for _, tool := range tools {
+		if strings.HasPrefix(tool.Name, "computer_") {
+			t.Fatalf("computer tool %q registered without config", tool.Name)
+		}
+	}
+}
+
+type stubComputerBackend struct{}
+
+func (stubComputerBackend) Frontmost(context.Context) (*computer.Window, error) {
+	return &computer.Window{PID: 1, App: "Test"}, nil
+}
+
+func (stubComputerBackend) Find(context.Context, string) (*computer.Window, error) {
+	return &computer.Window{PID: 1, App: "Test"}, nil
+}
+
+func (stubComputerBackend) Activate(context.Context, int) error { return nil }
+
+func (stubComputerBackend) Snapshot(context.Context, *computer.Window, computer.ScanOptions) (*computer.Scene, error) {
+	return &computer.Scene{App: "Test", Nodes: []computer.Node{{ID: "n1", Role: "AXWindow", Name: "Test"}}}, nil
+}
+
+func (stubComputerBackend) ElementAt(context.Context, int, int, int) (*computer.Node, error) {
+	return &computer.Node{ID: "n1", Role: "AXButton", Name: "Test"}, nil
+}
+
+func (stubComputerBackend) Synthesize(context.Context, int, computer.SyntheticEvent) error {
+	return nil
+}
+
+func (stubComputerBackend) Perform(context.Context, string, string, map[string]any) error {
+	return nil
+}
+
+func (stubComputerBackend) Screenshot(context.Context, *computer.Window) ([]byte, string, *computer.Rect, error) {
+	return []byte("png"), "image/png", &computer.Rect{X: 0, Y: 0, W: 100, H: 100}, nil
+}
+
+func TestComputerControllerFromConfig(t *testing.T) {
+	controller, err := newComputerController(Params{
+		Root:             t.TempDir(),
+		WorkingDirectory: t.TempDir(),
+		Computer:         &config.ComputerConfig{Enabled: true, Allow: []string{"Test"}},
+		ComputerBackend:  stubComputerBackend{},
+	})
+	if err != nil {
+		t.Fatalf("newComputerController: %v", err)
+	}
+
+	found := false
+	for _, tool := range controller.Tools() {
+		if tool.Name == "computer_observe" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("computer_observe not built")
+	}
+}
+
+func TestComputerControllerCreatesGraphDir(t *testing.T) {
+	graphPath := filepath.Join(t.TempDir(), "nested", "graph.json")
+	_, err := newComputerController(Params{
+		Root:             t.TempDir(),
+		WorkingDirectory: t.TempDir(),
+		Computer:         &config.ComputerConfig{Enabled: true, Allow: []string{"Test"}, Graph: graphPath},
+		ComputerBackend:  stubComputerBackend{},
+	})
+	if err != nil {
+		t.Fatalf("newComputerController: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Dir(graphPath)); err != nil {
+		t.Fatalf("graph parent was not created: %v", err)
+	}
+}
+
+func TestComputerPluginLoads(t *testing.T) {
+	client, err := New(Params{
+		Root:            t.TempDir(),
+		Model:           "test-model",
+		ModelRegistry:   testModelRegistry(t),
+		Computer:        &config.ComputerConfig{Enabled: true, Allow: []string{"Test"}},
+		ComputerBackend: stubComputerBackend{},
+	})
+	if err != nil {
+		t.Fatalf("build client: %v", err)
+	}
+	defer client.Close()
+
+	if err := client.Plugin().Wait(schema.PluginID(computer.PluginID)); err != nil {
+		t.Fatalf("computer plugin failed to load: %v", err)
 	}
 }

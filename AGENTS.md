@@ -112,6 +112,11 @@ go-agent-sdk/
   Accessibility API and falls back to window capture.
 - `cmd/visionocr/` is a macOS-only Swift helper used by `computer_ocr`; build it
   with `make visionocr`. It is not part of the Go build.
+- `examples/chat` computer tools are **off by default**. Enable them with
+  `--computer` plus `--computer-allow <apps>` (or `--computer-allow-all`).
+- `cmd/agentd` computer tools are also **off by default**; enable per server with
+  the `computer:` block (explicit app allowlist and permission policy), and
+  grant the daemon Accessibility + Screen Recording on macOS.
 - `cmd/` holds standalone commands. `cmd/agentd` is the multi-transport server
   (HTTP/SSE and/or A2A, one client per configured server) with shared packages
   `cmd/agentd/config` (DTOs + validation), `client` (assembly), `media`,

@@ -18,9 +18,18 @@ const (
 	screenshotTimeout = 15 * time.Second
 )
 
-// PermissionAction is the permission action the act tool requires, so a host
-// can ask before the agent drives the UI.
+// PermissionAction is the permission action GUI-changing tools require, so a
+// host can ask before the agent drives the UI.
 const PermissionAction = "computer_act"
+
+// PermissionRead gates desktop inspection tools (observe, screenshot, OCR).
+const PermissionRead = "computer_read"
+
+func readTool(tool agent.Tool) agent.Tool {
+	tool.Permission = PermissionRead
+
+	return tool
+}
 
 // Tools returns the agent-facing computer tools bound to c.
 func (c *Controller) Tools() []agent.Tool {
@@ -33,6 +42,7 @@ func (c *Controller) Tools() []agent.Tool {
 		c.ocrTool(),
 		c.actTool(),
 		c.clickAtTool(),
+		c.contextMenuTool(),
 		c.dragAtTool(),
 		c.scrollAtTool(),
 		c.sliderSolveTool(),
@@ -89,7 +99,7 @@ type observeInput struct {
 }
 
 func (c *Controller) observeTool() agent.Tool {
-	return define("computer_observe",
+	return readTool(define("computer_observe",
 		"Observe a window and return its accessibility tree: app, window, input mode and nodes. "+
 			"Pass app to inspect a background app without stealing focus. If a named app has no accessible "+
 			"window, call computer_activate or computer_launch, or observe the frontmost window.",
@@ -98,7 +108,7 @@ func (c *Controller) observeTool() agent.Tool {
 			defer cancel()
 
 			return c.ObserveApp(ctx, in.App)
-		})
+		}))
 }
 
 type activateInput struct {
@@ -112,7 +122,7 @@ type activateOutput struct {
 }
 
 func (c *Controller) activateTool() agent.Tool {
-	return define("computer_activate",
+	tool := define("computer_activate",
 		"Bring an app to the front. Switching apps clears the observed scene, so call computer_observe after "+
 			"activating a different app before computer_act.",
 		func(ctx context.Context, in activateInput) (activateOutput, error) {
@@ -126,6 +136,9 @@ func (c *Controller) activateTool() agent.Tool {
 
 			return activateOutput{OK: true, App: window.App, PID: window.PID}, nil
 		})
+	tool.Permission = PermissionAction
+
+	return tool
 }
 
 type findInput struct {
@@ -137,7 +150,7 @@ type findOutput struct {
 }
 
 func (c *Controller) findTool() agent.Tool {
-	return define("computer_find",
+	return readTool(define("computer_find",
 		"Find elements in the last observed window by name, value or role; returns refs usable with computer_act.",
 		func(ctx context.Context, in findInput) (findOutput, error) {
 			ctx, cancel := bounded(ctx, observeTimeout)
@@ -146,7 +159,7 @@ func (c *Controller) findTool() agent.Tool {
 			matches, err := c.Find(ctx, in.Query)
 
 			return findOutput{Matches: matches}, err
-		})
+		}))
 }
 
 type elementAtInput struct {
@@ -155,7 +168,7 @@ type elementAtInput struct {
 }
 
 func (c *Controller) elementAtTool() agent.Tool {
-	return define("computer_element_at",
+	return readTool(define("computer_element_at",
 		"Resolve a global screen point (points) to the element under it; returns a ref usable with computer_act. "+
 			"Use computer_screenshot's window/scale to convert image pixels to points.",
 		func(ctx context.Context, in elementAtInput) (*Node, error) {
@@ -163,7 +176,7 @@ func (c *Controller) elementAtTool() agent.Tool {
 			defer cancel()
 
 			return c.ElementAt(ctx, in.X, in.Y)
-		})
+		}))
 }
 
 type launchInput struct {
@@ -201,7 +214,7 @@ type ocrInput struct {
 }
 
 func (c *Controller) ocrTool() agent.Tool {
-	return define("computer_ocr",
+	return readTool(define("computer_ocr",
 		"OCR the target window and return text candidates with global points and accessible refs. "+
 			"Use it when the accessibility tree is thin (inputMode vision/hybrid).",
 		func(ctx context.Context, in ocrInput) ([]Candidate, error) {
@@ -209,12 +222,12 @@ func (c *Controller) ocrTool() agent.Tool {
 			defer cancel()
 
 			return c.OCR(ctx, in.Limit)
-		})
+		}))
 }
 
 type actInput struct {
 	Ref    string `json:"ref" jsonschema:"Element ref from computer_observe or computer_find."`
-	Action string `json:"action" jsonschema:"One of press, focus, setValue or scroll."`
+	Action string `json:"action" jsonschema:"One of press, focus, setValue, scroll or showMenu."`
 	Value  string `json:"value,omitempty" jsonschema:"Text for setValue."`
 	Delta  int    `json:"delta,omitempty" jsonschema:"Scroll amount: positive scrolls down, negative up."`
 	Goal   string `json:"goal,omitempty" jsonschema:"Optional goal; same-goal actions form a route."`
@@ -222,10 +235,10 @@ type actInput struct {
 
 func (c *Controller) actTool() agent.Tool {
 	tool := define("computer_act",
-		"Perform an action on an element, then re-observe and return the scene diff. "+
-			"The target app must still be frontmost; if focus or the app changed, call computer_activate "+
-			"and then computer_observe before acting. Pass goal for multi-step tasks so verified actions "+
-			"form a reusable route; when verified is false, re-observe before continuing.",
+		"Perform an action on an element, then re-observe and return the scene diff. showMenu opens "+
+			"a context menu. The target app must still be frontmost; if focus or the app changed, call "+
+			"computer_activate and then computer_observe before acting. Pass goal for multi-step tasks "+
+			"so verified actions form a reusable route; when verified is false, re-observe before continuing.",
 		func(ctx context.Context, in actInput) (*ActResult, error) {
 			if err := validateAction(in.Action); err != nil {
 				return nil, err
@@ -252,7 +265,7 @@ func (c *Controller) actTool() agent.Tool {
 
 func validateAction(action string) error {
 	switch action {
-	case "press", "focus", "setValue", "scroll":
+	case "press", "focus", "setValue", "scroll", "showMenu":
 		return nil
 	default:
 		return fmt.Errorf("computer: unknown action %q", action)
@@ -260,9 +273,10 @@ func validateAction(action string) error {
 }
 
 type clickAtInput struct {
-	X    int    `json:"x" jsonschema:"Global screen x in points."`
-	Y    int    `json:"y" jsonschema:"Global screen y in points."`
-	Goal string `json:"goal,omitempty" jsonschema:"Optional goal label; actions with the same goal form a route."`
+	X      int    `json:"x" jsonschema:"Global screen x in points."`
+	Y      int    `json:"y" jsonschema:"Global screen y in points."`
+	Button string `json:"button,omitempty" jsonschema:"Mouse button: left (default), right or middle."`
+	Goal   string `json:"goal,omitempty" jsonschema:"Optional goal; same-goal actions form a route."`
 }
 
 type syntheticOutput struct {
@@ -274,13 +288,24 @@ type syntheticOutput struct {
 
 func (c *Controller) clickAtTool() agent.Tool {
 	tool := define("computer_click_at",
-		"Click a global screen point (points). The target is activated automatically when it lost focus; "+
-			"use computer_screenshot's window/scale to map image pixels to points.",
+		"Click a global screen point. Use button=right for context menus. The target is activated "+
+			"automatically when it lost focus; use computer_screenshot's window/scale to map pixels.",
 		func(ctx context.Context, in clickAtInput) (syntheticOutput, error) {
 			ctx, cancel := bounded(ctx, actTimeout)
 			defer cancel()
 
-			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{Kind: "click", X: in.X, Y: in.Y}, in.Goal)
+			button := strings.ToLower(strings.TrimSpace(in.Button))
+			switch button {
+			case "", "left":
+				button = ""
+			case "right", "middle":
+			default:
+				return syntheticOutput{OK: false}, fmt.Errorf("computer: unknown mouse button %q", in.Button)
+			}
+
+			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{
+				Kind: "click", Button: button, X: in.X, Y: in.Y,
+			}, in.Goal)
 
 			return syntheticOutput{OK: err == nil}, err
 		})
@@ -355,6 +380,144 @@ func (c *Controller) dragAtTool() agent.Tool {
 	tool.Permission = PermissionAction
 
 	return tool
+}
+
+type contextMenuInput struct {
+	Ref  string `json:"ref,omitempty" jsonschema:"Element ref to show its context menu."`
+	X    *int   `json:"x,omitempty" jsonschema:"Global screen x to right-click when ref is empty."`
+	Y    *int   `json:"y,omitempty" jsonschema:"Global screen y to right-click when ref is empty."`
+	Goal string `json:"goal,omitempty" jsonschema:"Optional goal; same-goal actions form a route."`
+}
+
+type contextMenuItem struct {
+	Ref    string `json:"ref"`
+	Role   string `json:"role"`
+	Name   string `json:"name,omitempty"`
+	Bounds Rect   `json:"bounds"`
+}
+
+type contextMenuOutput struct {
+	OK    bool              `json:"ok"`
+	Items []contextMenuItem `json:"items,omitempty"`
+	Hint  string            `json:"hint,omitempty"`
+}
+
+func (c *Controller) nodeBounds(ref string) (Rect, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.scene == nil {
+		return Rect{}, false
+	}
+
+	var bounds Rect
+	found := false
+	c.scene.Walk(func(node *Node) {
+		if node.ID == ref {
+			bounds = node.Bounds
+			found = true
+		}
+	})
+
+	return bounds, found
+}
+
+func (c *Controller) contextMenuTool() agent.Tool {
+	tool := define("computer_context_menu",
+		"Open a context menu for an element (AXShowMenu) or by right-clicking a point, then return the "+
+			"menu items. Use computer_act with the returned ref to choose an item.",
+		func(ctx context.Context, in contextMenuInput) (contextMenuOutput, error) {
+			ctx, cancel := bounded(ctx, actTimeout)
+			defer cancel()
+
+			if in.Ref == "" {
+				if in.X == nil || in.Y == nil {
+					return contextMenuOutput{}, fmt.Errorf("computer: pass ref or both x and y for the context menu")
+				}
+			}
+
+			if in.Ref != "" {
+				if _, err := c.ActWithGoal(ctx, in.Ref, "showMenu", nil, in.Goal); err != nil {
+					bounds, ok := c.nodeBounds(in.Ref)
+					if !ok {
+						return contextMenuOutput{}, err
+					}
+
+					fallbackErr := c.SynthesizeWithGoal(ctx, SyntheticEvent{
+						Kind: "click", Button: "right",
+						X: int(bounds.X + bounds.W/2), Y: int(bounds.Y + bounds.H/2),
+					}, in.Goal)
+					if fallbackErr != nil {
+						return contextMenuOutput{}, fmt.Errorf("%v; right-click fallback: %w", err, fallbackErr)
+					}
+				}
+			} else if err := c.SynthesizeWithGoal(ctx, SyntheticEvent{
+				Kind: "click", Button: "right", X: *in.X, Y: *in.Y,
+			}, in.Goal); err != nil {
+				return contextMenuOutput{}, err
+			}
+
+			original := c.Target()
+			var lastErr error
+			for attempt := 0; attempt < 8; attempt++ {
+				scene, err := c.observeTarget(ctx)
+				if err == nil {
+					items := contextMenuItems(scene)
+					if len(items) > 0 {
+						return contextMenuOutput{OK: true, Items: items}, nil
+					}
+				} else {
+					lastErr = err
+				}
+
+				// Some apps render context menus in a separate AX window; only
+				// consult the frontmost window when it still belongs to the
+				// original target app. Check Frontmost first so a different app
+				// is never adopted as the target.
+				if attempt >= 1 && original != nil {
+					if frontWindow, ferr := c.Frontmost(ctx); ferr == nil &&
+						strings.EqualFold(frontWindow.App, original.App) {
+						if front, oerr := c.Observe(ctx); oerr == nil {
+							if items := contextMenuItems(front); len(items) > 0 {
+								return contextMenuOutput{OK: true, Items: items}, nil
+							}
+						}
+					}
+				}
+
+				select {
+				case <-ctx.Done():
+					return contextMenuOutput{Hint: ctx.Err().Error()}, nil
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+
+			hint := "no menu items were exposed by AX; use computer_screenshot/OCR and computer_click_at"
+			if lastErr != nil {
+				hint = lastErr.Error()
+			}
+
+			return contextMenuOutput{Hint: hint}, nil
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+func contextMenuItems(scene *Scene) []contextMenuItem {
+	var items []contextMenuItem
+	scene.Walk(func(node *Node) {
+		role := strings.ToLower(node.Role)
+		if !strings.Contains(role, "menu") || strings.Contains(role, "menubar") {
+			return
+		}
+
+		items = append(items, contextMenuItem{
+			Ref: node.ID, Role: node.Role, Name: node.Name, Bounds: node.Bounds,
+		})
+	})
+
+	return items
 }
 
 type sliderSolveInput struct {
@@ -660,7 +823,7 @@ type profileInput struct {
 }
 
 func (c *Controller) profileTool() agent.Tool {
-	return define("computer_profile",
+	return readTool(define("computer_profile",
 		"Return the curated profile for an app: notes, shortcuts and named regions.",
 		func(_ context.Context, in profileInput) (*Profile, error) {
 			profile := c.Profile(in.App)
@@ -669,7 +832,7 @@ func (c *Controller) profileTool() agent.Tool {
 			}
 
 			return profile, nil
-		})
+		}))
 }
 
 type waitInput struct {
@@ -683,7 +846,7 @@ type waitOutput struct {
 }
 
 func (c *Controller) waitTool() agent.Tool {
-	return define("computer_wait_for",
+	return readTool(define("computer_wait_for",
 		"Wait until an element matching query appears, polling the window.",
 		func(ctx context.Context, in waitInput) (waitOutput, error) {
 			timeout := time.Duration(in.TimeoutSeconds * float64(time.Second))
@@ -697,7 +860,7 @@ func (c *Controller) waitTool() agent.Tool {
 			match, err := c.WaitFor(ctx, in.Query, timeout)
 
 			return waitOutput{OK: err == nil, Match: match}, err
-		})
+		}))
 }
 
 type routesInput struct {
@@ -706,11 +869,11 @@ type routesInput struct {
 }
 
 func (c *Controller) routesTool() agent.Tool {
-	return define("computer_routes",
+	return readTool(define("computer_routes",
 		"List routes newest first: goal, number of steps, staleness and when they were last verified.",
 		func(_ context.Context, in routesInput) ([]RouteSummary, error) {
 			return c.RouteSummaries(in.App, in.Limit), nil
-		})
+		}))
 }
 
 type runRouteInput struct {
@@ -758,7 +921,7 @@ type repairOutput struct {
 }
 
 func (c *Controller) repairTool() agent.Tool {
-	return define("computer_repair",
+	tool := define("computer_repair",
 		"Revalidate element-based routes against the current window: refresh the ones whose first step resolves, "+
 			"mark the rest stale. Routes starting with a synthetic step are not revalidated.",
 		func(ctx context.Context, in repairInput) (repairOutput, error) {
@@ -775,12 +938,15 @@ func (c *Controller) repairTool() agent.Tool {
 
 			return repairOutput{Repaired: repaired, Stale: stale}, err
 		})
+	tool.Permission = PermissionAction
+
+	return tool
 }
 
 type screenshotInput struct{}
 
 func (c *Controller) screenshotTool() agent.Tool {
-	return define("computer_screenshot",
+	return readTool(define("computer_screenshot",
 		"Capture the target window to a managed PNG. Returns the window frame, pixel size and scale so "+
 			"image pixels map to global points: point = window.x + pixel/scale.",
 		func(ctx context.Context, _ screenshotInput) (ScreenshotResult, error) {
@@ -788,5 +954,5 @@ func (c *Controller) screenshotTool() agent.Tool {
 			defer cancel()
 
 			return c.Screenshot(ctx)
-		})
+		}))
 }

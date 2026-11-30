@@ -21,7 +21,8 @@ When a task involves controlling a GUI app, prefer the computer_* tools:
 - computer_observe (pass app, or omit app for the frontmost window)
 - computer_activate / computer_launch
 - computer_screenshot / computer_ocr (use OCR when the accessibility tree is thin)
-- computer_act / computer_click_at / computer_drag_at / computer_scroll_at / computer_key / computer_type
+- computer_act / computer_click_at (button=right) / computer_context_menu / computer_drag_at /
+  computer_scroll_at / computer_key / computer_type
 - computer_slider_solve / computer_pick_icons auto-detect the captcha layout, image, track,
   icons, and confirm button
 - call slider_solve/pick_icons with no geometry first; pass dialog, piece/gap points,
@@ -54,34 +55,17 @@ const computerTurnReminder = "For GUI actions use the computer_* tools (observe,
 // they behave like any other application tool (events, permissions, rendering).
 // The same controller backs the /computer command.
 func computerPlugin(controller *computer.Controller) agent.PluginConfig {
-	return agent.PluginConfig{
-		ID: computerPluginID,
-		Func: func(ctx *agent.PluginContext) (func(), error) {
-			tools := controller.Tools()
-			unregisters := make([]func(), 0, len(tools))
-			for _, tool := range tools {
-				unregister, err := ctx.Tools.Register(tool)
-				if err != nil {
-					for _, done := range unregisters {
-						done()
-					}
-					return nil, err
-				}
-				unregisters = append(unregisters, unregister)
-			}
-			return func() {
-				for _, done := range unregisters {
-					done()
-				}
-			}, nil
-		},
-	}
+	return computer.PluginWithOptions(computerPluginID, controller, computer.PluginOptions{})
 }
 
 func (c *chat) computerCommand(input string) {
 	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(input), "/computer"))
 	if c.computer == nil {
-		c.console.write(fmt.Sprintf("%scomputer unavailable: %v%s\n", yellow, c.computerErr, reset))
+		if c.computerErr != nil {
+			c.console.write(fmt.Sprintf("%scomputer unavailable: %v%s\n", yellow, c.computerErr, reset))
+		} else {
+			c.console.write("computer tools are disabled; start chat with --computer --computer-allow <apps>\n")
+		}
 		return
 	}
 

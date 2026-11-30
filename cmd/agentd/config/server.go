@@ -36,6 +36,7 @@ type Server struct {
 	Default bool `yaml:"default"`
 
 	// Client-level options shared by both kinds.
+	Computer           *ComputerConfig    `yaml:"computer,omitempty"`
 	Media              *ServerMediaConfig `yaml:"media"`
 	MCP                []MCPServer        `yaml:"mcp"`
 	References         []Reference        `yaml:"references"`

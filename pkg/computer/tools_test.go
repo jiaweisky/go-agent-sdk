@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jiaweisky/go-agent-sdk/pkg/agent"
 )
 
 type fakeBackend struct {
@@ -17,6 +19,7 @@ type fakeBackend struct {
 	scene            *Scene
 	performed        []string
 	performedArgs    []map[string]any
+	performErr       error
 	activated        []int
 	after            *Scene
 	afterFront       *Window
@@ -109,7 +112,7 @@ func (f *fakeBackend) Perform(_ context.Context, ref, action string, args map[st
 	if f.afterFront != nil {
 		f.front = f.afterFront
 	}
-	return nil
+	return f.performErr
 }
 
 func (f *fakeBackend) ElementAt(_ context.Context, pid, x, y int) (*Node, error) {
@@ -227,14 +230,14 @@ func TestWaitForTimeout(t *testing.T) {
 func TestTools(t *testing.T) {
 	controller := newTestController(t, newFakeBackend())
 	tools := controller.Tools()
-	if len(tools) != 20 {
-		t.Fatalf("Tools() = %d, want 20", len(tools))
+	if len(tools) != 21 {
+		t.Fatalf("Tools() = %d, want 21", len(tools))
 	}
 	names := map[string]bool{}
 	for _, tool := range tools {
 		names[tool.Name] = true
 		switch tool.Name {
-		case "computer_act", "computer_run_route", "computer_click_at", "computer_drag_at",
+		case "computer_act", "computer_run_route", "computer_click_at", "computer_context_menu", "computer_drag_at",
 			"computer_scroll_at", "computer_key", "computer_type", "computer_launch",
 			"computer_slider_solve", "computer_pick_icons":
 			if tool.Permission != PermissionAction {
@@ -245,13 +248,24 @@ func TestTools(t *testing.T) {
 	for _, want := range []string{
 		"computer_observe", "computer_find", "computer_element_at", "computer_activate", "computer_launch",
 		"computer_ocr",
-		"computer_act", "computer_click_at", "computer_drag_at", "computer_scroll_at", "computer_key",
+		"computer_act", "computer_click_at", "computer_context_menu", "computer_drag_at", "computer_scroll_at", "computer_key",
 		"computer_type", "computer_slider_solve", "computer_pick_icons",
 		"computer_wait_for", "computer_screenshot", "computer_routes", "computer_run_route",
 		"computer_repair", "computer_profile",
 	} {
 		if !names[want] {
 			t.Fatalf("missing tool %q (have %v)", want, names)
+		}
+	}
+
+	readTools := map[string]bool{
+		"computer_observe": true, "computer_find": true, "computer_element_at": true,
+		"computer_ocr": true, "computer_screenshot": true, "computer_wait_for": true,
+		"computer_routes": true, "computer_profile": true,
+	}
+	for _, tool := range tools {
+		if readTools[tool.Name] && tool.Permission != PermissionRead {
+			t.Fatalf("%s permission = %q, want %q", tool.Name, tool.Permission, PermissionRead)
 		}
 	}
 }
@@ -1122,6 +1136,106 @@ func TestActivateDropsStaleScene(t *testing.T) {
 
 	if target == nil || target.App != "Fake" {
 		t.Fatalf("target = %+v, want Fake", target)
+	}
+}
+
+func TestClickAtRightButton(t *testing.T) {
+	backend := newFakeBackend()
+	controller := newTestController(t, backend)
+	if _, err := controller.Observe(context.Background()); err != nil {
+		t.Fatalf("Observe: %v", err)
+	}
+
+	out, err := controller.clickAtTool().Handler(context.Background(), map[string]any{
+		"x": 10, "y": 20, "button": "right",
+	}, agent.ToolContext{})
+	if err != nil {
+		t.Fatalf("click handler: %v", err)
+	}
+
+	if result, ok := out.(syntheticOutput); !ok || !result.OK {
+		t.Fatalf("output = %#v", out)
+	}
+
+	if len(backend.synthesized) != 1 || backend.synthesized[0].Button != "right" {
+		t.Fatalf("synthesized = %+v", backend.synthesized)
+	}
+}
+
+func TestActShowMenu(t *testing.T) {
+	backend := newFakeBackend()
+	controller := newTestController(t, backend)
+	if _, err := controller.Observe(context.Background()); err != nil {
+		t.Fatalf("Observe: %v", err)
+	}
+
+	if _, err := controller.actTool().Handler(context.Background(), map[string]any{
+		"ref": "n2", "action": "showMenu",
+	}, agent.ToolContext{}); err != nil {
+		t.Fatalf("act handler: %v", err)
+	}
+
+	if len(backend.performed) != 1 || backend.performed[0] != "n2:showMenu" {
+		t.Fatalf("performed = %+v", backend.performed)
+	}
+}
+
+func TestContextMenuRequiresTarget(t *testing.T) {
+	controller := newTestController(t, newFakeBackend())
+	if _, err := controller.contextMenuTool().Handler(context.Background(), map[string]any{},
+		agent.ToolContext{}); err == nil {
+		t.Fatal("context menu without ref or coordinates was accepted")
+	}
+}
+
+func TestContextMenuTool(t *testing.T) {
+	backend := newFakeBackend()
+	backend.scene.Nodes = append(backend.scene.Nodes, Node{
+		ID: "menu", Role: "AXMenuItem", Name: "Copy", Bounds: Rect{X: 10, Y: 20, W: 40, H: 20},
+	})
+	controller := newTestController(t, backend)
+	if _, err := controller.Observe(context.Background()); err != nil {
+		t.Fatalf("Observe: %v", err)
+	}
+
+	out, err := controller.contextMenuTool().Handler(context.Background(), map[string]any{
+		"x": 10, "y": 20,
+	}, agent.ToolContext{})
+	if err != nil {
+		t.Fatalf("context menu: %v", err)
+	}
+
+	result, ok := out.(contextMenuOutput)
+	if !ok || !result.OK || len(result.Items) != 1 || result.Items[0].Name != "Copy" {
+		t.Fatalf("output = %#v", out)
+	}
+}
+
+func TestContextMenuFallsBackToRightClick(t *testing.T) {
+	backend := newFakeBackend()
+	backend.performErr = errors.New("AXShowMenu unsupported")
+	backend.scene.Nodes = append(backend.scene.Nodes, Node{
+		ID: "menu", Role: "AXMenuItem", Name: "Copy", Bounds: Rect{X: 10, Y: 20, W: 40, H: 20},
+	})
+	controller := newTestController(t, backend)
+	if _, err := controller.Observe(context.Background()); err != nil {
+		t.Fatalf("Observe: %v", err)
+	}
+
+	out, err := controller.contextMenuTool().Handler(context.Background(), map[string]any{
+		"ref": "n2",
+	}, agent.ToolContext{})
+	if err != nil {
+		t.Fatalf("context menu fallback: %v", err)
+	}
+
+	result, ok := out.(contextMenuOutput)
+	if !ok || !result.OK || len(result.Items) != 1 {
+		t.Fatalf("output = %#v", out)
+	}
+
+	if len(backend.synthesized) != 1 || backend.synthesized[0].Button != "right" {
+		t.Fatalf("synthesized = %+v", backend.synthesized)
 	}
 }
 

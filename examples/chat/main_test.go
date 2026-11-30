@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,5 +206,28 @@ func TestCleanOldTemp(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatalf("fresh entry removed: %v", err)
+	}
+}
+
+func TestSetupComputerDefaultOff(t *testing.T) {
+	controller, err := setupComputer(cliOptions{}, &console{out: io.Discard})
+	if err != nil {
+		t.Fatalf("setupComputer: %v", err)
+	}
+	if controller != nil {
+		t.Fatal("computer controller created without --computer")
+	}
+}
+
+func TestSetupComputerRequiresAllowlist(t *testing.T) {
+	if _, err := setupComputer(cliOptions{computer: true}, &console{out: io.Discard}); err == nil {
+		t.Fatal("--computer without an allowlist was accepted")
+	}
+}
+
+func TestSplitCSV(t *testing.T) {
+	got := splitCSV(" Safari, ,WeChat ,")
+	if len(got) != 2 || got[0] != "Safari" || got[1] != "WeChat" {
+		t.Fatalf("splitCSV = %v", got)
 	}
 }

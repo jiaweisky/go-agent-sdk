@@ -110,6 +110,21 @@ func TestFixtureE2E(t *testing.T) {
 	}
 
 	waitForState(t, state, "save")
+
+	rightClick := scene.Find("Right Click")
+	if len(rightClick) == 0 {
+		t.Fatalf("Right Click button not found")
+	}
+
+	if err := controller.Synthesize(ctx, SyntheticEvent{
+		Kind: "click", Button: "right",
+		X: int(rightClick[0].Bounds.X + rightClick[0].Bounds.W/2),
+		Y: int(rightClick[0].Bounds.Y + rightClick[0].Bounds.H/2),
+	}); err != nil {
+		t.Fatalf("right click: %v", err)
+	}
+
+	waitForState(t, state, "right")
 }
 
 func buildFixture(t *testing.T, name string) string {

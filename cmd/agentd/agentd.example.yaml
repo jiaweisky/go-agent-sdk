@@ -161,6 +161,22 @@ servers:
     models: [deepseek-flash, deepseek-flash-responses, deepseek-flash-anthropic]
     defaultModel: deepseek-flash
     agents: [build]
+    # Optional desktop-control tools. Disabled by default; enabling them requires
+    # an explicit App allowlist (or allowAll) and an explicit permission policy.
+    # macOS only: the agentd process needs Accessibility and Screen Recording
+    # permission and a logged-in GUI session.
+    # computer:
+    #   enabled: true
+    #   allow: ["Safari"]              # required unless allowAll: true
+    #   allowAll: false
+    #   permission: deny               # deny (default) | ask | allow for reads and actions
+    #   vision: ./bin/visionocr        # optional OCR helper (make visionocr)
+    #   profiles: [./.config/computer] # optional app profiles
+    #   graph: "{Root}/computer-graph.json"
+    #   screenshotDir: "{Root}/screenshots"
+    #   instructions: true             # append computer guidance to agents
+    #   maxNodes: 200
+    #   maxScan: 800
     # Optional OS sandbox for this server's commands AND its in-process file
     # tools: `bwrap` on Linux, `seatbelt` on macOS, `appcontainer` on Windows.
     # sandbox:

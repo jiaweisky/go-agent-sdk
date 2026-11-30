@@ -55,6 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         captchaButton.action = #selector(captchaPressed)
         content.addSubview(captchaButton)
 
+        let rightClick = RightClickButton(frame: NSRect(x: 280, y: 260, width: 140, height: 32))
+        rightClick.title = "Right Click"
+        rightClick.setAccessibilityIdentifier("rightClickButton")
+        content.addSubview(rightClick)
+
         let canvas = CanvasView(frame: NSRect(x: 20, y: 40, width: 440, height: 150))
         canvas.setAccessibilityIdentifier("canvas")
         canvas.wantsLayer = true
@@ -90,6 +95,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func dangerPressed() {
         record("danger")
+    }
+}
+
+final class RightClickButton: NSButton {
+    override func rightMouseDown(with event: NSEvent) {
+        record("right")
     }
 }
 

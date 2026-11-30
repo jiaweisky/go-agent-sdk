@@ -405,6 +405,33 @@ Rationale:
 No override flags: the CLI is `-config` (+ `-check` / `-version`) only — nothing about
 agentd's behavior is chosen on the command line.
 
+### 5.1.1 Computer tools (optional, macOS)
+
+Desktop control is **off by default**. A server may opt in with a `computer:` block:
+
+```yaml
+computer:
+  enabled: true
+  allow: ["Safari"]          # required unless allowAll: true
+  allowAll: false
+  permission: deny           # deny (default) | ask | allow
+  vision: ./bin/visionocr    # optional OCR helper
+  profiles: [./.config/computer]
+  graph: "{Root}/computer-graph.json"
+  screenshotDir: "{Root}/screenshots"
+  instructions: true
+  maxNodes: 200
+  maxScan: 800
+```
+
+When disabled, the server registers no `computer_*` tools. When enabled, the
+controller is built per server and the tools are registered through the computer
+plugin. Reads and actions require the `computer_read` and `computer_act`
+permissions respectively: the default is `deny`, and the configured effect is
+added to the server's inbound rules for HTTP and A2A. A remote A2A/HTTP caller therefore needs an explicit `allow` plus a
+non-empty App allowlist. The daemon process must run in a logged-in macOS GUI
+session with Accessibility and Screen Recording permission.
+
 ### 5.2 Routing (in-process multiplexing)
 
 **Two routing levels.** Project selection is listener-level; agent/model selection is above

@@ -109,6 +109,7 @@ func permissionPlugin() agent.PluginConfig {
 					info.Permissions = append(info.Permissions,
 						schema.PermissionRule{Action: "bash", Resource: "*", Effect: schema.PermissionEffectAsk},
 						schema.PermissionRule{Action: convertLengthName, Resource: "*", Effect: schema.PermissionEffectAsk},
+						schema.PermissionRule{Action: computer.PermissionRead, Resource: "*", Effect: schema.PermissionEffectAllow},
 						schema.PermissionRule{Action: computer.PermissionAction, Resource: "*", Effect: schema.PermissionEffectAsk},
 					)
 				})

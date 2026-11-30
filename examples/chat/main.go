@@ -96,30 +96,9 @@ func run() error {
 			filepath.Join(remoteAgentsDir, "agent", echoAgentName+".md"), reset))
 	}
 
-	graph, graphErr := computer.OpenGraph(filepath.Join(dataDir(), "computer-graph.json"))
-	if graphErr != nil {
-		console.write(fmt.Sprintf("%scomputer history unavailable: %v%s\n", yellow, graphErr, reset))
-	}
-
-	profiles, profileErr := computer.LoadProfiles(
-		filepath.Join(".config", "computer"),
-		filepath.Join(util.ExampleDir(), ".config", "computer"),
-	)
-	if profileErr != nil {
-		console.write(fmt.Sprintf("%scomputer profiles unavailable: %v%s\n", yellow, profileErr, reset))
-	}
-
-	visionPath := filepath.Join(util.ExampleDir(), "..", "..", "bin", "visionocr")
-	var vision computer.Vision
-	if _, err := os.Stat(visionPath); err == nil {
-		if provider, err := computer.NewOCRProvider(visionPath); err == nil {
-			vision = provider
-		}
-	}
-
-	controller, controllerErr := computer.New(computer.Options{Graph: graph, Profiles: profiles, Vision: vision})
-	if controllerErr != nil {
-		console.write(fmt.Sprintf("%scomputer unavailable: %v%s\n", yellow, controllerErr, reset))
+	controller, err := setupComputer(options, console)
+	if err != nil {
+		return err
 	}
 
 	plugins := examplePlugins(console, options.yolo, controller)
@@ -163,7 +142,7 @@ func run() error {
 	renderer.plugins = newPluginRegistry(plugins)
 	renderer.dataRoot = dataDir()
 	renderer.computer = controller
-	renderer.computerErr = controllerErr
+	renderer.computerErr = nil
 	renderer.computerReminder = computerReminder
 	client.On(renderer.handle)
 
@@ -282,6 +261,14 @@ type cliOptions struct {
 	yolo           bool
 	continueRecent bool
 	sessionID      string
+
+	computer              bool
+	computerAllow         string
+	computerAllowAll      bool
+	computerVision        string
+	computerProfiles      string
+	computerGraph         string
+	computerScreenshotDir string
 }
 
 // parseFlags reads the command line. -C runs as if started in the given
@@ -295,9 +282,91 @@ func parseFlags() cliOptions {
 	flag.BoolVar(&options.yolo, "yolo", false, "skip all permission prompts (approve every tool call)")
 	flag.BoolVar(&options.continueRecent, "c", false, "continue the most recent session")
 	flag.StringVar(&options.sessionID, "s", "", "resume the session with this id (or #n / id prefix)")
+	flag.BoolVar(&options.computer, "computer", false, "enable desktop-control computer_* tools")
+	flag.StringVar(&options.computerAllow, "computer-allow", "", "comma-separated App allowlist for computer tools")
+	flag.BoolVar(&options.computerAllowAll, "computer-allow-all", false, "allow computer tools to control every app")
+	flag.StringVar(&options.computerVision, "computer-vision", "", "path to the visionocr helper")
+	flag.StringVar(&options.computerProfiles, "computer-profiles", "", "comma-separated profile directories")
+	flag.StringVar(&options.computerGraph, "computer-graph", "", "route graph path")
+	flag.StringVar(&options.computerScreenshotDir, "computer-screenshot-dir", "", "screenshot directory")
 	flag.Parse()
 
 	return options
+}
+
+// setupComputer builds the optional desktop controller. Computer tools are off
+// by default; enabling them requires an explicit allowlist or --computer-allow-all.
+func setupComputer(options cliOptions, console *console) (*computer.Controller, error) {
+	if !options.computer {
+		return nil, nil
+	}
+
+	allow := splitCSV(options.computerAllow)
+	if !options.computerAllowAll && len(allow) == 0 {
+		return nil, fmt.Errorf("--computer requires --computer-allow <apps> or --computer-allow-all")
+	}
+
+	opts := computer.Options{ScreenshotDir: options.computerScreenshotDir}
+	if !options.computerAllowAll {
+		opts.Allow = allow
+	}
+
+	graphPath := options.computerGraph
+	if graphPath == "" {
+		graphPath = filepath.Join(dataDir(), "computer-graph.json")
+	}
+	if err := os.MkdirAll(filepath.Dir(graphPath), 0o700); err != nil {
+		console.write(fmt.Sprintf("%scomputer history directory unavailable: %v%s\n", yellow, err, reset))
+	} else if graph, err := computer.OpenGraph(graphPath); err != nil {
+		console.write(fmt.Sprintf("%scomputer history unavailable: %v%s\n", yellow, err, reset))
+	} else {
+		opts.Graph = graph
+	}
+
+	profileDirs := splitCSV(options.computerProfiles)
+	if len(profileDirs) == 0 {
+		profileDirs = []string{
+			filepath.Join(".config", "computer"),
+			filepath.Join(util.ExampleDir(), ".config", "computer"),
+		}
+	}
+	profiles, err := computer.LoadProfiles(profileDirs...)
+	if err != nil {
+		console.write(fmt.Sprintf("%scomputer profiles unavailable: %v%s\n", yellow, err, reset))
+	} else {
+		opts.Profiles = profiles
+	}
+
+	visionPath := options.computerVision
+	if visionPath == "" {
+		candidate := filepath.Join(util.ExampleDir(), "..", "..", "bin", "visionocr")
+		if _, statErr := os.Stat(candidate); statErr == nil {
+			visionPath = candidate
+		}
+	}
+	if visionPath != "" {
+		if _, err := os.Stat(visionPath); err != nil {
+			return nil, fmt.Errorf("computer vision %s: %w", visionPath, err)
+		}
+
+		provider, err := computer.NewOCRProvider(visionPath)
+		if err != nil {
+			return nil, fmt.Errorf("computer vision: %w", err)
+		}
+		opts.Vision = provider
+	}
+
+	return computer.New(opts)
+}
+
+func splitCSV(value string) []string {
+	var out []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // writeBanner prints the startup banner.

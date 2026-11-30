@@ -3,8 +3,12 @@ package client
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 
 	agent "github.com/jiaweisky/go-agent-sdk/pkg/agent"
+	"github.com/jiaweisky/go-agent-sdk/pkg/computer"
 	"github.com/jiaweisky/go-agent-sdk/pkg/core"
 	"github.com/jiaweisky/go-agent-sdk/pkg/mcp"
 	"github.com/jiaweisky/go-agent-sdk/pkg/schema"
@@ -41,6 +45,11 @@ type Params struct {
 	SubagentDepth    int
 	TitleAuto        bool
 	DropErroredTurns bool
+
+	// Computer enables optional desktop-control tools. Nil keeps them disabled.
+	Computer *config.ComputerConfig
+	// ComputerBackend overrides the desktop backend (tests).
+	ComputerBackend computer.Backend
 
 	// Process is the command-execution seam; nil keeps the SDK default.
 	Process core.AppProcess
@@ -99,6 +108,16 @@ func NewContext(ctx context.Context, p Params) (*agent.Client, error) {
 		opts.Title = &agent.TitleConfig{Auto: &auto}
 	}
 
+	if p.Computer.EnabledComputer() {
+		controller, err := newComputerController(p)
+		if err != nil {
+			return nil, fmt.Errorf("computer: %w", err)
+		}
+
+		opts.Plugins = append(opts.Plugins, computer.PluginWithOptions(computer.PluginID, controller,
+			computer.PluginOptions{Instructions: p.Computer.Instructions}))
+	}
+
 	client, err := agent.NewClientContext(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -110,6 +129,84 @@ func NewContext(ctx context.Context, p Params) (*agent.Client, error) {
 	}
 
 	return client, nil
+}
+
+func newComputerController(p Params) (*computer.Controller, error) {
+	settings := p.Computer
+	if !settings.AllowAll && len(settings.Allow) == 0 {
+		return nil, fmt.Errorf("computer.allow must not be empty (or set computer.allowAll: true)")
+	}
+
+	options := computer.Options{
+		Backend:       p.ComputerBackend,
+		MaxNodes:      settings.MaxNodes,
+		MaxScan:       settings.MaxScan,
+		ScreenshotDir: resolveComputerPath(settings.ScreenshotDir, p),
+	}
+
+	if !settings.AllowAll {
+		options.Allow = settings.Allow
+	}
+
+	if settings.Graph != "" {
+		path := resolveComputerPath(settings.Graph, p)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, fmt.Errorf("graph %s: %w", path, err)
+		}
+
+		graph, err := computer.OpenGraph(path)
+		if err != nil {
+			return nil, fmt.Errorf("graph %s: %w", path, err)
+		}
+		options.Graph = graph
+	}
+
+	if len(settings.Profiles) > 0 {
+		dirs := make([]string, 0, len(settings.Profiles))
+		for _, dir := range settings.Profiles {
+			dirs = append(dirs, resolveComputerPath(dir, p))
+		}
+
+		profiles, err := computer.LoadProfiles(dirs...)
+		if err != nil {
+			return nil, fmt.Errorf("profiles: %w", err)
+		}
+		options.Profiles = profiles
+	}
+
+	if settings.Vision != "" {
+		path := resolveComputerPath(settings.Vision, p)
+		if _, err := os.Stat(path); err != nil {
+			return nil, fmt.Errorf("vision %s: %w", path, err)
+		}
+
+		provider, err := computer.NewOCRProvider(path)
+		if err != nil {
+			return nil, fmt.Errorf("vision %s: %w", path, err)
+		}
+		options.Vision = provider
+	}
+
+	return computer.New(options)
+}
+
+func resolveComputerPath(value string, p Params) string {
+	if value == "" {
+		return ""
+	}
+
+	value = strings.ReplaceAll(value, "{Root}", p.Root)
+	value = strings.ReplaceAll(value, "{WorkingDirectory}", p.WorkingDirectory)
+	if filepath.IsAbs(value) {
+		return filepath.Clean(value)
+	}
+
+	base := p.WorkingDirectory
+	if base == "" {
+		base = p.Root
+	}
+
+	return filepath.Clean(filepath.Join(base, value))
 }
 
 // MCPConfigs validates configured MCP servers and converts them into SDK client

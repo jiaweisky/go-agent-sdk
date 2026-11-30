@@ -198,6 +198,10 @@ func validateServerComponents(s Server) error {
 		return fmt.Errorf("server %q: %w", s.Name, err)
 	}
 
+	if err := s.Computer.Validate(); err != nil {
+		return fmt.Errorf("server %q: %w", s.Name, err)
+	}
+
 	if err := ValidateReferences(s.References); err != nil {
 		return fmt.Errorf("server %q: %w", s.Name, err)
 	}

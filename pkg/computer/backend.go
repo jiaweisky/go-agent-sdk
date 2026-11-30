@@ -17,6 +17,7 @@ type Window struct {
 // does not expose.
 type SyntheticEvent struct {
 	Kind   string `json:"kind"`             // click, scroll, key, paste or drag
+	Button string `json:"button,omitempty"` // click button: left (default), right or middle
 	X      int    `json:"x,omitempty"`      // global screen point for click/scroll/drag
 	Y      int    `json:"y,omitempty"`      // global screen point for click/scroll/drag
 	Delta  int    `json:"delta,omitempty"`  // vertical scroll lines, positive down
