@@ -63,6 +63,16 @@ func walkNode(n *Node, fn func(*Node)) {
 	}
 }
 
+func reverseChildren(node *Node) {
+	for i, j := 0, len(node.Children)-1; i < j; i, j = i+1, j-1 {
+		node.Children[i], node.Children[j] = node.Children[j], node.Children[i]
+	}
+
+	for i := range node.Children {
+		reverseChildren(&node.Children[i])
+	}
+}
+
 // Count returns the number of nodes in the scene.
 func (s *Scene) Count() int {
 	count := 0
@@ -195,6 +205,25 @@ func interactiveRole(role string) bool {
 	case "AXButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXRadioButton",
 		"AXPopUpButton", "AXMenuButton", "AXSlider", "AXComboBox", "AXLink",
 		"AXMenuItem", "AXRow", "AXCell", "AXTab":
+		return true
+	default:
+		return false
+	}
+}
+
+func keepValue(role string) bool {
+	switch role {
+	case "AXTextField", "AXTextArea", "AXComboBox", "AXStaticText",
+		"AXCheckBox", "AXRadioButton", "AXSlider", "AXMenuItem":
+		return true
+	default:
+		return false
+	}
+}
+
+func selectableRole(role string) bool {
+	switch role {
+	case "AXRow", "AXCell", "AXTab", "AXMenuItem", "AXListItem":
 		return true
 	default:
 		return false

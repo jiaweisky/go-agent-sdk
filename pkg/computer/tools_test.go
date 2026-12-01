@@ -1139,6 +1139,92 @@ func TestActivateDropsStaleScene(t *testing.T) {
 	}
 }
 
+type titleActivatingBackend struct {
+	*fakeBackend
+	activatedWindow *Window
+}
+
+func (b *titleActivatingBackend) activateWindow(_ context.Context, window *Window) error {
+	b.activatedWindow = window
+	return b.fakeBackend.Activate(context.Background(), window.PID)
+}
+
+func TestActivatePassesWindowToBackend(t *testing.T) {
+	fake := newFakeBackend()
+	fake.window.Title = "Main"
+	fake.window.handle = 42
+	backend := &titleActivatingBackend{fakeBackend: fake}
+	controller := newTestController(t, backend)
+
+	if _, err := controller.Observe(context.Background()); err != nil {
+		t.Fatalf("Observe: %v", err)
+	}
+	if _, err := controller.Activate(context.Background(), ""); err != nil {
+		t.Fatalf("Activate: %v", err)
+	}
+
+	if backend.activatedWindow == nil || backend.activatedWindow.PID != 1 ||
+		backend.activatedWindow.Title != "Main" || backend.activatedWindow.handle != 42 {
+		t.Fatalf("activated window = %+v, want pid 1 title Main handle 42", backend.activatedWindow)
+	}
+}
+
+func TestEnsureFrontmostRejectsSamePIDWindow(t *testing.T) {
+	backend := newFakeBackend()
+	controller := newTestController(t, backend)
+
+	controller.mu.Lock()
+	controller.target = &Window{PID: 1, App: "Fake", Title: "Main", handle: 1}
+	controller.mu.Unlock()
+
+	backend.front = &Window{PID: 1, App: "Fake", Title: "Main", handle: 2}
+
+	controller.mu.Lock()
+	err := controller.ensureFrontmostLocked(context.Background())
+	controller.mu.Unlock()
+
+	if !errors.Is(err, ErrAppChanged) {
+		t.Fatalf("ensureFrontmost error = %v, want ErrAppChanged", err)
+	}
+
+	backend.front = &Window{PID: 1, App: "Fake", Title: "Dialog", handle: 1}
+
+	controller.mu.Lock()
+	err = controller.ensureFrontmostLocked(context.Background())
+	controller.mu.Unlock()
+
+	if err != nil {
+		t.Fatalf("ensureFrontmost same handle error = %v, want nil", err)
+	}
+}
+
+func TestTargetWindowChanged(t *testing.T) {
+	same := &Window{PID: 1, App: "App", Title: "Main"}
+	cases := []struct {
+		name     string
+		previous *Window
+		current  *Window
+		want     bool
+	}{
+		{"same", same, &Window{PID: 1, App: "app", Title: "main"}, false},
+		{"pid", same, &Window{PID: 2, App: "App", Title: "Main"}, true},
+		{"app", same, &Window{PID: 1, App: "Other", Title: "Main"}, true},
+		{"title", same, &Window{PID: 1, App: "App", Title: "Dialog"}, true},
+		{"empty titles", &Window{PID: 1, App: "App"}, &Window{PID: 1, App: "App"}, false},
+		{"one empty title", same, &Window{PID: 1, App: "App"}, true},
+		{"handle", &Window{PID: 1, App: "App", Title: "Main", handle: 1}, &Window{PID: 1, App: "App", Title: "Main", handle: 2}, true},
+		{"same handle title", &Window{PID: 1, App: "App", Title: "Main", handle: 1}, &Window{PID: 1, App: "App", Title: "Dialog", handle: 1}, false},
+		{"created", nil, same, true},
+		{"removed", same, nil, true},
+	}
+
+	for _, test := range cases {
+		if got := targetWindowChanged(test.previous, test.current); got != test.want {
+			t.Fatalf("%s: targetWindowChanged = %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
 func TestClickAtRightButton(t *testing.T) {
 	backend := newFakeBackend()
 	controller := newTestController(t, backend)

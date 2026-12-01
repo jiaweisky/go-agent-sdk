@@ -96,11 +96,12 @@ chat: $(BIN)/chat$(EXE)
 	$(BIN)/chat$(EXE) -C examples/chat $(CHAT_FLAGS)
 
 # Run chat with the desktop-control tools enabled. This is an explicit opt-in;
-# the demo defaults to all apps. Restrict it with, for example:
+# the demo defaults to all apps and auto-approves tool calls with --yolo.
+# Restrict it with, for example:
 #   make chat-computer COMPUTER_FLAGS='--computer --computer-allow "Safari"'
 COMPUTER_FLAGS ?= --computer --computer-allow-all
 chat-computer: $(BIN)/chat$(EXE)
-	$(BIN)/chat$(EXE) -C examples/chat $(CHAT_FLAGS) $(COMPUTER_FLAGS)
+	$(BIN)/chat$(EXE) -C examples/chat --yolo $(filter-out --yolo,$(CHAT_FLAGS)) $(COMPUTER_FLAGS)
 
 # Build the macOS fixture app used by the opt-in E2E test (COMPUTER_E2E=1).
 # macOS only; not needed for normal chat use.
@@ -108,10 +109,17 @@ fixture:
 	@mkdir -p $(BIN)
 	swiftc -o $(BIN)/fixtureapp testdata/fixtureapp/main.swift
 
-# Build the macOS OCR helper used by computer_ocr. macOS only.
+# Build the platform OCR helper used by computer_ocr.
+# macOS uses the Vision framework; Windows uses Windows.Media.Ocr.
+ifeq ($(GOOS),windows)
+VISIONOCR_BUILD = $(GO) build -o $(BIN)/visionocr$(EXE) ./cmd/visionocrwin
+else
+VISIONOCR_BUILD = swiftc -O -o $(BIN)/visionocr cmd/visionocr/main.swift -framework Vision -framework AppKit
+endif
+
 visionocr:
 	@mkdir -p $(BIN)
-	swiftc -O -o $(BIN)/visionocr cmd/visionocr/main.swift -framework Vision -framework AppKit
+	$(VISIONOCR_BUILD)
 
 # Run the embedded-A2A example: it walks through multi-turn context and an
 # input-required round trip, then keeps serving until Ctrl+C.

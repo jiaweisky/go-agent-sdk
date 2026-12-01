@@ -40,7 +40,8 @@ When a task involves controlling a GUI app, prefer the computer_* tools:
   or confirm on the next call
 
 If computer_observe(app) fails, call computer_activate for that app (or computer_observe with no app) and retry.
-Do not fall back to osascript, screencapture, or ad-hoc helper scripts unless the computer_* tools have failed.
+Do not fall back to osascript, screencapture, PowerShell SendKeys, AutoHotkey, or ad-hoc helper scripts
+unless the computer_* tools have failed.
 Pass goal on actions for multi-step tasks so routes can be recorded.`
 
 // computerTurnReminder is appended to every user prompt so a resumed session

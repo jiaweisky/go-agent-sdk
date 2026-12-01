@@ -405,7 +405,7 @@ Rationale:
 No override flags: the CLI is `-config` (+ `-check` / `-version`) only — nothing about
 agentd's behavior is chosen on the command line.
 
-### 5.1.1 Computer tools (optional, macOS)
+### 5.1.1 Computer tools (optional, macOS/Windows)
 
 Desktop control is **off by default**. A server may opt in with a `computer:` block:
 
@@ -430,11 +430,17 @@ plugin. Reads and actions require the `computer_read` and `computer_act`
 permissions respectively: the default is `deny`, and the configured effect is
 added to the server's inbound rules for HTTP and A2A. A remote A2A/HTTP caller therefore needs an explicit `allow` plus a
 non-empty App allowlist. The daemon process must run in a logged-in macOS GUI
-session with Accessibility and Screen Recording permission. On Linux, a
-configured computer block is skipped with a warning when the process has no GUI
-session (`DISPLAY` and `WAYLAND_DISPLAY` unset). The Linux AT-SPI backend is
-currently a skeleton, so a configured block is also skipped with a warning on a
-GUI Linux session until that backend is implemented.
+session with Accessibility and Screen Recording permission. On Windows the
+daemon must run in an interactive desktop session; the backend uses UI Automation
+for the scene and Win32 input for actions, and needs no extra OS permission.
+Windows allow-list entries match the executable name (for example `notepad`),
+with UWP host processes reported by window title. The Windows OCR helper uses
+Windows.Media.Ocr and requires an OCR language pack (the language's "Basic
+typing" feature); `make visionocr` builds the host helper. On Linux, a configured
+computer block is skipped with a warning when the process has no GUI session
+(`DISPLAY` and `WAYLAND_DISPLAY` unset). The Linux AT-SPI backend is currently a
+skeleton, so a configured block is also skipped with a warning on a GUI Linux
+session until that backend is implemented.
 
 ### 5.2 Routing (in-process multiplexing)
 

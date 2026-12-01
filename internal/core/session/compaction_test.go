@@ -382,4 +382,70 @@ func TestCompactionCompactIfNeededEstimatesRequest(t *testing.T) {
 	}
 }
 
+func TestCompactionCompactIfNeededEstimatesBase64(t *testing.T) {
+	publisher := &compactionTestPublisher{}
+	compaction := NewCompaction(CompactionDependencies{
+		Events:   publisher,
+		LLM:      compactionTextLLM("summary"),
+		Settings: DefaultCompactionSettings(),
+	})
+	entries := []CompactionEntry{
+		{Seq: 0, Message: schema.SessionMessageCompaction{ID: "msg_c", Type: "compaction", Summary: "old", Recent: "recent"}},
+		userEntry(1, "hello"),
+	}
+
+	model := compactionTestModel(100_000, 90_000)
+	request := *llm.NewRequest(llm.RequestInput{
+		Model: model,
+		Messages: []llm.Message{
+			llmschema.MessageUser("data:image/png;base64," + strings.Repeat("A", 30_000)),
+		},
+	})
+
+	compacted, err := compaction.CompactIfNeeded(CompactionInput{
+		SessionID: "ses_1", Entries: entries, Model: model, Request: request,
+	})
+	if err != nil || !compacted {
+		t.Fatalf("compacted=%v err=%v", compacted, err)
+	}
+	if len(publisher.published) != 2 {
+		t.Fatalf("published = %v", publisher.published)
+	}
+}
+
 func compactionIntPtr(value int) *int { return &value }
+
+func TestCompactionCompactIfNeededUsesReportedTokens(t *testing.T) {
+	publisher := &compactionTestPublisher{}
+	compaction := NewCompaction(CompactionDependencies{
+		Events:   publisher,
+		LLM:      compactionTextLLM("summary"),
+		Settings: CompactionSettings{Auto: true, Tokens: 1, Buffer: 20_000},
+	})
+
+	entries := []CompactionEntry{{
+		Seq: 1,
+		Message: schema.SessionMessageAssistant{
+			Type: "assistant",
+			Content: []schema.SessionMessageAssistantContent{
+				schema.SessionMessageAssistantText{Type: "text", Text: "hi"},
+			},
+			Tokens: &schema.SessionMessageTokens{Input: 95_000},
+		},
+	}}
+
+	// context 100_000, output 90_000 -> threshold 10_000 tokens. The request
+	// estimate is tiny; the provider-reported previous step is over budget.
+	model := compactionTestModel(100_000, 90_000)
+	request := *llm.NewRequest(llm.RequestInput{
+		Model:    model,
+		Messages: []llm.Message{llmschema.MessageUser("small")},
+	})
+
+	compacted, err := compaction.CompactIfNeeded(CompactionInput{
+		SessionID: "ses_1", Entries: entries, Model: model, Request: request,
+	})
+	if err != nil || !compacted {
+		t.Fatalf("compacted=%v err=%v", compacted, err)
+	}
+}

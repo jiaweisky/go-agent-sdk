@@ -109,14 +109,25 @@ go-agent-sdk/
 - `computer/` is the desktop-control layer. It exposes a `Scene` the agent
   reads, a platform `Backend`, `computer_*` tools, a locator/route graph,
   per-app profiles, and optional OCR grounding; the macOS backend uses the
-  Accessibility API and falls back to window capture.
-- `cmd/visionocr/` is a macOS-only Swift helper used by `computer_ocr`; build it
-  with `make visionocr`. It is not part of the Go build.
+  Accessibility API and falls back to window capture, while the Windows backend
+  uses UI Automation for the scene and Win32 input for actions.
+- `cmd/visionocr/` is a macOS-only Swift helper used by `computer_ocr`;
+  `cmd/visionocrwin/` is the Windows helper built on Windows.Media.Ocr.
+  `make visionocr` builds the host helper. Windows needs an OCR language pack
+  (installed with the language's "Basic typing" feature); set
+  `VISIONOCR_LANGUAGES` to an ordered comma list such as `en-US,zh-Hans` to
+  choose the engine (the default is the account language profile). Neither
+  helper is part of the library build.
+- The Windows E2E fixture is `testdata/fixtureappwin/fixture.ps1`; run the
+  desktop tests with `COMPUTER_E2E=1 go test ./pkg/computer`.
 - `examples/chat` computer tools are **off by default**. Enable them with
   `--computer` plus `--computer-allow <apps>` (or `--computer-allow-all`).
 - `cmd/agentd` computer tools are also **off by default**; enable per server with
   the `computer:` block (explicit app allowlist and permission policy), and
-  grant the daemon Accessibility + Screen Recording on macOS.
+  grant the daemon Accessibility + Screen Recording on macOS. On Windows the
+  daemon must run in an interactive desktop session; it needs no extra OS
+  permission. Windows allow-list entries match the executable name (for example
+  `notepad`); UWP host processes are reported by window title.
 - On Linux, computer tools are skipped with a warning when no GUI session is
   present (`DISPLAY` and `WAYLAND_DISPLAY` unset). The current Linux AT-SPI
   backend is still a skeleton, so configured computer tools are also skipped on

@@ -114,6 +114,10 @@ $(BIN)\a2a-embedded$(EXE): _bin FORCE
 $(BIN)\agentd-client$(EXE): _bin FORCE
 	$(GO) build -o "$@" .\examples\agentd-client
 
+# Build the Windows OCR helper used by computer_ocr (Windows.Media.Ocr).
+visionocr: _bin FORCE
+	$(GO) build -o "$(BIN)\visionocr$(EXE)" .\cmd\visionocrwin
+
 # Run agentd with the git-ignored local config. Override with CONFIG=path.
 agentd: $(BIN)\agentd$(EXE) FORCE
 	"$(BIN)\agentd$(EXE)" --config "$(CONFIG)"
@@ -122,6 +126,15 @@ agentd: $(BIN)\agentd$(EXE) FORCE
 # .config and .data stay under examples/chat instead of the launch directory.
 chat: $(BIN)\chat$(EXE) FORCE
 	"$(BIN)\chat$(EXE)" -C examples\chat
+
+# Run chat with the desktop-control tools enabled. --yolo approves every tool
+# call; restrict the apps with COMPUTER_FLAGS.
+!IFNDEF COMPUTER_FLAGS
+COMPUTER_FLAGS = --computer --computer-allow-all
+!ENDIF
+
+chat-computer: $(BIN)\chat$(EXE) FORCE
+	"$(BIN)\chat$(EXE)" -C examples\chat --yolo $(COMPUTER_FLAGS)
 
 # Run the embedded-A2A example: multi-turn context plus an input-required round
 # trip, then keeps serving until Ctrl+C.

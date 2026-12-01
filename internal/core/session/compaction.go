@@ -138,6 +138,9 @@ func (c *Compaction) CompactIfNeeded(input CompactionInput) (bool, error) {
 		Messages: input.Request.Messages,
 		Tools:    input.Request.Tools,
 	})
+	if reported := compactionReportedTokens(input.Entries); reported > estimated {
+		estimated = reported
+	}
 	if estimated <= limits.Context-max(output, c.config.Buffer) {
 		return false, nil
 	}
@@ -356,6 +359,27 @@ func compactionOutput(request llm.LLMRequest, limits *llmschema.ModelLimits) int
 	if limits != nil {
 		return limits.Output
 	}
+	return 0
+}
+
+// compactionReportedTokens returns the provider-reported size of the most
+// recent assistant step, as a lower bound for the next request. The tokenizer
+// estimate alone can underestimate CJK or dense tool output; this keeps the
+// automatic threshold anchored to what the provider actually charged.
+func compactionReportedTokens(entries []CompactionEntry) int {
+	for index := len(entries) - 1; index >= 0; index-- {
+		assistant, ok := entries[index].Message.(schema.SessionMessageAssistant)
+		if !ok || assistant.Tokens == nil {
+			continue
+		}
+
+		tokens := assistant.Tokens
+		total := tokens.Input + tokens.Cache.Read + tokens.Cache.Write + tokens.Output
+		if total > 0 {
+			return int(total)
+		}
+	}
+
 	return 0
 }
 

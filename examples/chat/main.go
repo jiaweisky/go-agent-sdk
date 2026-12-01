@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -340,16 +341,17 @@ func setupComputer(options cliOptions, console *console) (*computer.Controller, 
 	visionPath := options.computerVision
 	if visionPath == "" {
 		candidate := filepath.Join(util.ExampleDir(), "..", "..", "bin", "visionocr")
-		if _, statErr := os.Stat(candidate); statErr == nil {
-			visionPath = candidate
+		if resolved, err := exec.LookPath(candidate); err == nil {
+			visionPath = resolved
 		}
 	}
 	if visionPath != "" {
-		if _, err := os.Stat(visionPath); err != nil {
+		resolved, err := exec.LookPath(visionPath)
+		if err != nil {
 			return nil, fmt.Errorf("computer vision %s: %w", visionPath, err)
 		}
 
-		provider, err := computer.NewOCRProvider(visionPath)
+		provider, err := computer.NewOCRProvider(resolved)
 		if err != nil {
 			return nil, fmt.Errorf("computer vision: %w", err)
 		}
@@ -556,7 +558,7 @@ func sendTurn(
 ) {
 	for _, err := range session.Send(ctx, agent.MessageOptions{Prompt: prompt, Files: files}) {
 		if err != nil {
-			console.write(fmt.Sprintf("%s%v%s\n", yellow, err, reset))
+			console.write(fmt.Sprintf("%s%s%s\n", yellow, formatChatError(err), reset))
 			break
 		}
 	}

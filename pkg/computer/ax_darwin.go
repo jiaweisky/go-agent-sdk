@@ -822,16 +822,6 @@ func (b *axBackend) scanLocked(root C.uintptr_t, budget int) Node {
 	return out
 }
 
-func reverseChildren(node *Node) {
-	for i, j := 0, len(node.Children)-1; i < j; i, j = i+1, j-1 {
-		node.Children[i], node.Children[j] = node.Children[j], node.Children[i]
-	}
-
-	for i := range node.Children {
-		reverseChildren(&node.Children[i])
-	}
-}
-
 func (b *axBackend) nodeAttrs(id string, h C.uintptr_t, depth int) Node {
 	node := Node{ID: id}
 	var role, title, desc, value, identifier *C.char
@@ -881,25 +871,6 @@ func (b *axBackend) nodeAttrs(id string, h C.uintptr_t, depth int) Node {
 	}
 
 	return node
-}
-
-func keepValue(role string) bool {
-	switch role {
-	case "AXTextField", "AXTextArea", "AXComboBox", "AXStaticText",
-		"AXCheckBox", "AXRadioButton", "AXSlider", "AXMenuItem":
-		return true
-	default:
-		return false
-	}
-}
-
-func selectableRole(role string) bool {
-	switch role {
-	case "AXRow", "AXCell", "AXTab", "AXMenuItem", "AXListItem":
-		return true
-	default:
-		return false
-	}
 }
 
 func (b *axBackend) actionsLocked(h C.uintptr_t) []string {

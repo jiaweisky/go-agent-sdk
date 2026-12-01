@@ -319,7 +319,7 @@ func (c *Controller) observeWindowLocked(ctx context.Context, w *Window) (*Scene
 	scene.Fingerprint = scene.computeFingerprint()
 	scene.Compact(c.maxNodes)
 	c.scene = scene
-	c.target = &Window{PID: w.PID, App: w.App, BundleID: w.BundleID, Title: w.Title}
+	c.target = &Window{PID: w.PID, App: w.App, BundleID: w.BundleID, Title: w.Title, handle: w.handle}
 
 	return scene, nil
 }
@@ -347,7 +347,16 @@ func (c *Controller) Activate(ctx context.Context, app string) (*Window, error) 
 	return c.activateLocked(ctx, app)
 }
 
+type windowActivator interface {
+	activateWindow(ctx context.Context, window *Window) error
+}
+
+type windowSynthesizer interface {
+	synthesizeWindow(ctx context.Context, window *Window, event SyntheticEvent) error
+}
+
 func (c *Controller) activateLocked(ctx context.Context, app string) (*Window, error) {
+	previous := c.target
 	target := c.target
 	if app != "" {
 		found, err := c.findAppLocked(ctx, app)
@@ -366,7 +375,7 @@ func (c *Controller) activateLocked(ctx context.Context, app string) (*Window, e
 		return nil, fmt.Errorf("%w: %s (%s)", ErrAppNotAllowed, target.App, target.BundleID)
 	}
 
-	if err := c.backend.Activate(ctx, target.PID); err != nil {
+	if err := c.activateBackend(ctx, target); err != nil {
 		requested := app
 		if requested == "" {
 			requested = target.App
@@ -387,23 +396,58 @@ func (c *Controller) activateLocked(ctx context.Context, app string) (*Window, e
 		requested = target.App
 	}
 
-	if front, err := c.backend.Frontmost(ctx); err == nil && c.windowMatches(front, requested) {
+	if front, err := c.backend.Frontmost(ctx); err == nil &&
+		c.windowMatches(front, requested) &&
+		(target.handle == 0 || front.handle == 0 || front.handle == target.handle) {
 		target = &Window{
 			PID:      front.PID,
 			App:      front.App,
 			BundleID: firstNonEmpty(front.BundleID, target.BundleID),
 			Title:    firstNonEmpty(front.Title, target.Title),
+			handle:   front.handle,
 		}
 	}
 
-	if c.scene != nil && !strings.EqualFold(c.scene.App, target.App) {
+	if c.scene != nil && targetWindowChanged(previous, target) {
 		c.scene = nil
 	}
 
-	c.target = &Window{PID: target.PID, App: target.App, BundleID: target.BundleID, Title: target.Title}
+	c.target = &Window{PID: target.PID, App: target.App, BundleID: target.BundleID, Title: target.Title, handle: target.handle}
 	activated := *c.target
 
 	return &activated, nil
+}
+
+func (c *Controller) activateBackend(ctx context.Context, window *Window) error {
+	if activator, ok := c.backend.(windowActivator); ok {
+		return activator.activateWindow(ctx, window)
+	}
+
+	return c.backend.Activate(ctx, window.PID)
+}
+
+func (c *Controller) synthesizeBackend(ctx context.Context, window *Window, event SyntheticEvent) error {
+	if synthesizer, ok := c.backend.(windowSynthesizer); ok {
+		return synthesizer.synthesizeWindow(ctx, window, event)
+	}
+
+	return c.backend.Synthesize(ctx, window.PID, event)
+}
+
+func targetWindowChanged(previous, current *Window) bool {
+	if previous == nil || current == nil {
+		return previous != current
+	}
+
+	if previous.handle != 0 && current.handle != 0 {
+		return previous.handle != current.handle || previous.PID != current.PID
+	}
+
+	if previous.PID != current.PID || !strings.EqualFold(previous.App, current.App) {
+		return true
+	}
+
+	return !strings.EqualFold(previous.Title, current.Title)
 }
 
 func (c *Controller) ensureFrontmostLocked(ctx context.Context) error {
@@ -424,7 +468,20 @@ func (c *Controller) ensureFrontmostLocked(ctx context.Context) error {
 		return err
 	}
 
-	if current.PID != c.target.PID {
+	if c.target.handle != 0 && current.handle != 0 {
+		if c.target.handle != current.handle {
+			return fmt.Errorf("%w: target %q (pid %d), frontmost %q (pid %d); "+
+				"call computer_activate or observe the frontmost window",
+				ErrAppChanged, c.target.App, c.target.PID, current.App, current.PID)
+		}
+
+		return nil
+	}
+
+	titleChanged := c.target.Title != "" && current.Title != "" &&
+		!strings.EqualFold(current.Title, c.target.Title)
+
+	if current.PID != c.target.PID || titleChanged {
 		return fmt.Errorf("%w: target %q (pid %d), frontmost %q (pid %d); "+
 			"call computer_activate or observe the frontmost window",
 			ErrAppChanged, c.target.App, c.target.PID, current.App, current.PID)
@@ -679,7 +736,7 @@ func (c *Controller) Launch(ctx context.Context, app string) (*Window, error) {
 		return nil, fmt.Errorf("computer: launch %s: %w", name, err)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		window, err := c.findAppLocked(ctx, name)
 		if err == nil {
@@ -916,13 +973,18 @@ func (c *Controller) synthesize(ctx context.Context, event SyntheticEvent, goal 
 		return ErrNoScene
 	}
 
+	original := *c.target
+
 	if err := c.ensureFrontmostLocked(ctx); err != nil {
 		if !errors.Is(err, ErrAppChanged) {
 			return err
 		}
 
-		if _, activateErr := c.activateLocked(ctx, c.target.App); activateErr != nil {
-			return err
+		if _, activateErr := c.activateLocked(ctx, ""); activateErr != nil {
+			// Keep the observed window when possible; re-resolve by app if it is gone.
+			if _, fallbackErr := c.activateLocked(ctx, c.target.App); fallbackErr != nil {
+				return err
+			}
 		}
 
 		if err := c.ensureFrontmostLocked(ctx); err != nil {
@@ -930,10 +992,14 @@ func (c *Controller) synthesize(ctx context.Context, event SyntheticEvent, goal 
 		}
 	}
 
+	if original.handle != 0 && c.target.handle != 0 && original.handle != c.target.handle {
+		return fmt.Errorf("%w: target window changed; observe again", ErrAppChanged)
+	}
+
 	before := c.scene
 	target := *c.target
 
-	if err := c.backend.Synthesize(ctx, target.PID, event); err != nil {
+	if err := c.synthesizeBackend(ctx, &target, event); err != nil {
 		c.markPartialLocked(target.App, goal)
 
 		return err

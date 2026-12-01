@@ -157,7 +157,7 @@ func (c *chat) handleChild(event agent.Event, sessionID string) {
 	case agent.ToolSuccess:
 		c.finishTool(e.CallID, "")
 	case agent.ToolFailed:
-		c.finishTool(e.CallID, errorMessage(e.Error))
+		c.finishTool(e.CallID, formatToolError(e.Error))
 	case agent.SessionStatus:
 		// Authoritative run state from the SDK's session.status event.
 		if e.Status == "busy" {
@@ -201,7 +201,7 @@ func (c *chat) handleParent(event agent.Event) {
 		c.finishTool(e.CallID, "")
 		c.writeToolDiff(e.Structured)
 	case agent.ToolFailed:
-		c.finishTool(e.CallID, errorMessage(e.Error))
+		c.finishTool(e.CallID, formatToolError(e.Error))
 	case agent.SessionStatus:
 		c.parentBusy = e.Status == "busy"
 	case agent.TitleUpdated:
@@ -404,17 +404,7 @@ func (c *chat) currentTool() string {
 	return ""
 }
 
-// errorMessage extracts a readable message from a tool error payload.
+// errorMessage extracts a readable message from an error payload.
 func errorMessage(value any) string {
-	switch v := value.(type) {
-	case nil:
-		return "failed"
-	case string:
-		return v
-	case map[string]any:
-		if message, ok := v["message"].(string); ok && message != "" {
-			return message
-		}
-	}
-	return fmt.Sprint(value)
+	return formatChatError(value)
 }

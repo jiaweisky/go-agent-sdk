@@ -110,6 +110,22 @@ func (r *Recorder) Activate(ctx context.Context, pid int) error {
 	return err
 }
 
+func (r *Recorder) activateWindow(ctx context.Context, window *Window) error {
+	if window == nil {
+		return ErrNoWindow
+	}
+
+	var err error
+	if activator, ok := r.backend.(windowActivator); ok {
+		err = activator.activateWindow(ctx, window)
+	} else {
+		err = r.backend.Activate(ctx, window.PID)
+	}
+	r.write(Frame{Kind: frameActivate, PID: window.PID, Err: errText(err)})
+
+	return err
+}
+
 func (r *Recorder) Snapshot(ctx context.Context, w *Window, opts ScanOptions) (*Scene, error) {
 	scene, err := r.backend.Snapshot(ctx, w, opts)
 	r.write(Frame{Kind: frameSnapshot, Window: w, Scene: scene, Err: errText(err)})
@@ -127,6 +143,22 @@ func (r *Recorder) ElementAt(ctx context.Context, pid, x, y int) (*Node, error) 
 func (r *Recorder) Synthesize(ctx context.Context, pid int, event SyntheticEvent) error {
 	err := r.backend.Synthesize(ctx, pid, event)
 	r.write(Frame{Kind: frameSynthesize, PID: pid, Synthetic: &event, Err: errText(err)})
+
+	return err
+}
+
+func (r *Recorder) synthesizeWindow(ctx context.Context, window *Window, event SyntheticEvent) error {
+	if window == nil {
+		return ErrNoWindow
+	}
+
+	var err error
+	if synthesizer, ok := r.backend.(windowSynthesizer); ok {
+		err = synthesizer.synthesizeWindow(ctx, window, event)
+	} else {
+		err = r.backend.Synthesize(ctx, window.PID, event)
+	}
+	r.write(Frame{Kind: frameSynthesize, PID: window.PID, Synthetic: &event, Err: errText(err)})
 
 	return err
 }

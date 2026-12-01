@@ -89,7 +89,7 @@ func newSessionHooks(console *console, computerReminder string) *agent.SessionHo
 			return nil, nil
 		},
 		OnErrorOccurred: func(in agent.ErrorOccurredInput) (*agent.ErrorOccurredOutput, error) {
-			console.write(hookLine("error: %s", firstLine(in.Error)))
+			console.write(hookLine("error: %s", firstLine(formatChatErrorText(in.Error))))
 			return nil, nil
 		},
 	}
@@ -118,6 +118,8 @@ func shellGUIAutomation(command string) bool {
 		"osascript", "screencapture", "cliclick",
 		"cgevent", "cgwindowlist", "cgwarpmousecursorposition",
 		"cgdisplaycreateimage", "from quartz", "import quartz",
+		"sendkeys", "system.windows.forms", "system.drawing",
+		"wscript.shell", "nircmd", "autohotkey", "user32.dll",
 	} {
 		if strings.Contains(lower, marker) {
 			return true

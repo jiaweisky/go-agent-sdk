@@ -12,6 +12,8 @@ type Window struct {
 	App      string `json:"app"`
 	BundleID string `json:"bundleId,omitempty"`
 	Title    string `json:"title,omitempty"`
+
+	handle uintptr
 }
 
 // SyntheticEvent is a low-level input event for elements the accessibility tree
@@ -52,8 +54,8 @@ type Backend interface {
 }
 
 // Unavailable reports whether err means this host should skip computer tools
-// instead of failing startup: no GUI session on Linux, or no working Linux
-// backend yet (the AT-SPI backend is currently a skeleton).
+// instead of failing startup: no interactive GUI session, the Linux AT-SPI
+// skeleton, or a Windows host without the UI Automation backend.
 func Unavailable(err error) bool {
 	if err == nil {
 		return false
@@ -63,7 +65,11 @@ func Unavailable(err error) bool {
 		return true
 	}
 
-	return runtime.GOOS == "linux" && errors.Is(err, ErrUnsupported)
+	if runtime.GOOS == "linux" {
+		return errors.Is(err, ErrUnsupported)
+	}
+
+	return runtime.GOOS == "windows" && errors.Is(err, ErrUnsupported)
 }
 
 var (
