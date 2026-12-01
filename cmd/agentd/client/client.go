@@ -137,6 +137,7 @@ func NewContext(ctx context.Context, p Params) (*agent.Client, error) {
 
 func newComputerController(p Params) (*computer.Controller, error) {
 	settings := p.Computer
+
 	if !settings.AllowAll && len(settings.Allow) == 0 {
 		return nil, fmt.Errorf("computer.allow must not be empty (or set computer.allowAll: true)")
 	}
@@ -160,6 +161,7 @@ func newComputerController(p Params) (*computer.Controller, error) {
 
 	if settings.Graph != "" {
 		path := resolveComputerPath(settings.Graph, p)
+
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return nil, fmt.Errorf("graph %s: %w", path, err)
 		}
@@ -168,6 +170,7 @@ func newComputerController(p Params) (*computer.Controller, error) {
 		if err != nil {
 			return nil, fmt.Errorf("graph %s: %w", path, err)
 		}
+
 		options.Graph = graph
 	}
 
@@ -181,11 +184,13 @@ func newComputerController(p Params) (*computer.Controller, error) {
 		if err != nil {
 			return nil, fmt.Errorf("profiles: %w", err)
 		}
+
 		options.Profiles = profiles
 	}
 
 	if settings.Vision != "" {
 		path := resolveComputerPath(settings.Vision, p)
+
 		if _, err := os.Stat(path); err != nil {
 			return nil, fmt.Errorf("vision %s: %w", path, err)
 		}
@@ -194,6 +199,7 @@ func newComputerController(p Params) (*computer.Controller, error) {
 		if err != nil {
 			return nil, fmt.Errorf("vision %s: %w", path, err)
 		}
+
 		options.Vision = provider
 	}
 

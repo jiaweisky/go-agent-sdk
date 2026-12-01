@@ -276,10 +276,12 @@ func NewClientContext(ctx context.Context, opts *ClientOptions) (*Client, error)
 	if opts == nil {
 		opts = &ClientOptions{}
 	}
+
 	rt, err := newRuntime(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
+
 	return &Client{opts: *opts, rt: rt, sessions: map[string]*Session{}}, nil
 }
 
@@ -289,8 +291,10 @@ func (c *Client) RegisterAgent(name string, cfg AgentConfig) error {
 		draft.Update(schema.AgentID(name), func(info *schema.AgentInfo) {
 			applyAgentConfig(info, cfg)
 		})
+
 		return nil
 	})
+
 	return err
 }
 
@@ -300,37 +304,46 @@ func applyAgentConfig(info *schema.AgentInfo, cfg AgentConfig) {
 		system := cfg.System
 		info.System = &system
 	}
+
 	if cfg.Description != "" {
 		description := cfg.Description
 		info.Description = &description
 	}
+
 	if cfg.Mode != nil {
 		info.Mode = *cfg.Mode
 	}
 	if cfg.Hidden != nil {
 		info.Hidden = *cfg.Hidden
 	}
+
 	if cfg.Steps > 0 {
 		steps := schema.PositiveInt(cfg.Steps)
 		info.Steps = &steps
 	}
+
 	if cfg.Model != "" {
 		info.Model = &schema.ModelRef{ID: schema.ModelID(cfg.Model)}
 	}
+
 	if cfg.Permissions != nil {
 		info.Permissions = core.PermissionMerge(info.Permissions, cfg.Permissions)
 	}
+
 	// Tools: nil keeps the current value (every tool for a new agent); a
 	// non-nil slice — including an explicit empty one — replaces the allowlist.
 	if cfg.Tools != nil {
 		info.Tools = cfg.Tools
 	}
+
 	if cfg.ToolsExclude != nil {
 		info.ToolsExclude = cfg.ToolsExclude
 	}
+
 	if cfg.Backend != nil {
 		info.Backend = cfg.Backend
 	}
+
 	if cfg.Expose != nil {
 		info.Expose = cfg.Expose
 	}
@@ -343,21 +356,26 @@ func (c *Client) CreateSession(ctx context.Context, cfg *SessionConfig) (*Sessio
 	if cfg == nil {
 		cfg = &SessionConfig{}
 	}
+
 	sessionID := schema.NewSessionID()
 	agentID, modelID := c.sessionDefaults(cfg)
+
 	effectiveAgent, derivedAgent, err := c.deriveAgent(cfg, sessionID, agentID, modelID)
 	if err != nil {
 		return nil, err
 	}
+
 	sessionRegistry, err := c.rt.newSessionRegistry(effectiveAgent, cfg.Permissions, cfg.Tools)
 	if err != nil {
 		return nil, err
 	}
+
 	// The row keeps the durable base agent; the derived copy lives in the
 	// runtime selector for as long as the session does.
 	if err := c.insertSession(cfg, sessionID, agentID, modelID); err != nil {
 		return nil, err
 	}
+
 	return c.newSession(sessionID, effectiveAgent, derivedAgent, sessionRegistry, cfg)
 }
 
@@ -374,12 +392,15 @@ func (c *Client) newSession(
 		client: c, id: id, agentID: string(effectiveAgent.ID),
 		hooks: cfg.Hooks, listeners: map[int]func(Event){},
 	}
+
 	if err := c.attachSession(session, registry, cfg); err != nil {
 		return nil, err
 	}
+
 	if derivedAgent {
 		c.rt.agentSelector.set(id, *effectiveAgent)
 	}
+
 	return session, nil
 }
 
@@ -391,13 +412,16 @@ func (c *Client) attachSession(session *Session, registry *tool.Registry, cfg *S
 	if err := c.trackSession(session); err != nil {
 		return err
 	}
+
 	if err := c.rt.setSessionRegistry(session.ID(), registry); err != nil {
 		c.untrackSession(session)
 		return err
 	}
+
 	c.rt.setHooks(session.ID(), cfg.Hooks)
 	c.rt.permission.setHandler(session.ID(), cfg.OnPermissionRequest)
 	c.rt.question.setHandler(session.ID(), cfg.OnQuestion)
+
 	unsubscribe, err := c.rt.events.Listen(func(payload schema.EventPayload) error {
 		session.dispatch(payload)
 		return nil
@@ -407,7 +431,9 @@ func (c *Client) attachSession(session *Session, registry *tool.Registry, cfg *S
 		c.untrackSession(session)
 		return err
 	}
+
 	session.unsub = unsubscribe
+
 	return nil
 }
 
@@ -418,10 +444,12 @@ func (c *Client) sessionDefaults(cfg *SessionConfig) (agentID, modelID string) {
 	if agentID == "" {
 		agentID = string(core.AgentDefaultID)
 	}
+
 	modelID = cfg.Model
 	if modelID == "" {
 		modelID = c.opts.Model
 	}
+
 	return agentID, modelID
 }
 
@@ -437,24 +465,30 @@ func (c *Client) deriveAgent(
 	if base == nil {
 		return nil, false, fmt.Errorf("%w: %s", ErrUnknownAgent, agentID)
 	}
+
 	startContext, err := runSessionStartHook(cfg, sessionID, agentID, modelID)
 	if err != nil {
 		return nil, false, err
 	}
+
 	if cfg.SystemPrompt == nil && startContext == "" {
 		return base, false, nil
 	}
+
 	copied := *base
 	copied.ID = schema.AgentID(agentID + "#" + string(sessionID))
 	applySystemPrompt(&copied, cfg.SystemPrompt)
+
 	if startContext != "" {
 		system := ""
 		if copied.System != nil {
 			system = *copied.System
 		}
+
 		combined := joinSections(system, startContext)
 		copied.System = &combined
 	}
+
 	return &copied, true, nil
 }
 
@@ -463,15 +497,18 @@ func runSessionStartHook(cfg *SessionConfig, sessionID schema.SessionID, agentID
 	if cfg.Hooks == nil || cfg.Hooks.OnSessionStart == nil {
 		return "", nil
 	}
+
 	out, err := cfg.Hooks.OnSessionStart(SessionStartInput{
 		SessionID: string(sessionID), Agent: agentID, Model: modelID,
 	})
 	if err != nil {
 		return "", err
 	}
+
 	if out == nil {
 		return "", nil
 	}
+
 	return out.AdditionalContext, nil
 }
 
@@ -511,20 +548,33 @@ func (c *Client) AgentTools(agentID string, permissions schema.PermissionRuleset
 	if info == nil {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownAgent, agentID)
 	}
+
 	registry, err := c.rt.newSessionRegistry(info, permissions, nil)
 	if err != nil {
 		return nil, err
 	}
+
+	c.rt.toolsMu.Lock()
+	err = registerIfAny(registry, pluginToolSnapshot(c.rt.pluginTools))
+	c.rt.toolsMu.Unlock()
+
+	if err != nil {
+		return nil, err
+	}
+
 	mat := registry.Materialize(core.PermissionMerge(info.Permissions, permissions))
+
 	// The allowlist scopes the capability surface the same way the turn loop
 	// does, so what is advertised here matches what sessions can actually use.
 	mat = tool.Restrict(mat, info.Tools)
 	mat = tool.Exclude(mat, info.ToolsExclude)
+
 	definitions := mat.Definitions
 	tools := make([]AgentTool, 0, len(definitions))
 	for _, definition := range definitions {
 		tools = append(tools, AgentTool{Name: definition.Name, Description: definition.Description})
 	}
+
 	return tools, nil
 }
 
@@ -579,6 +629,7 @@ func (c *Client) CleanupToolOutput() error {
 	if c.rt == nil || c.rt.toolOutput == nil {
 		return nil
 	}
+
 	return c.rt.toolOutput.Cleanup()
 }
 
@@ -589,10 +640,12 @@ func (c *Client) Capture() (string, bool) {
 	if c.rt == nil || c.rt.snapshot == nil {
 		return "", false
 	}
+
 	id, err := c.rt.snapshot.Capture()
 	if err != nil || id == nil {
 		return "", false
 	}
+
 	return string(*id), true
 }
 
@@ -602,6 +655,7 @@ func (c *Client) Diff(from, to string) ([]core.FileDiff, error) {
 	if c.rt == nil || c.rt.snapshot == nil || from == "" || to == "" {
 		return nil, nil
 	}
+
 	return c.rt.snapshot.Diff(core.SnapshotDiffInput{
 		SnapshotCompareInput: core.SnapshotCompareInput{From: core.SnapshotID(from), To: core.SnapshotID(to)},
 	})
@@ -616,11 +670,14 @@ func (c *Client) Close() error {
 	}
 	c.sessions = map[string]*Session{}
 	c.mu.Unlock()
+
 	// Stop in-flight turns before tearing down sessions and the database, so a
 	// running turn never touches a closed database.
 	c.rt.stopTurns()
+
 	for _, session := range sessions {
 		_ = session.Close()
 	}
+
 	return c.rt.close()
 }

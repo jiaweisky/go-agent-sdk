@@ -271,3 +271,32 @@ func TestComputerPluginLoads(t *testing.T) {
 		t.Fatalf("computer plugin failed to load: %v", err)
 	}
 }
+
+func TestComputerToolsEnabled(t *testing.T) {
+	client, err := New(Params{
+		Root:            t.TempDir(),
+		Model:           "test-model",
+		ModelRegistry:   testModelRegistry(t),
+		Computer:        &config.ComputerConfig{Enabled: true, Allow: []string{"Test"}},
+		ComputerBackend: stubComputerBackend{},
+	})
+	if err != nil {
+		t.Fatalf("build client: %v", err)
+	}
+	defer client.Close()
+
+	tools, err := client.AgentTools("build", nil)
+	if err != nil {
+		t.Fatalf("AgentTools: %v", err)
+	}
+
+	found := false
+	for _, tool := range tools {
+		if tool.Name == "computer_observe" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("computer_observe not advertised")
+	}
+}
