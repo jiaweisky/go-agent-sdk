@@ -170,6 +170,119 @@ func TestCompactionCompactAfterOverflowPublishesSummary(t *testing.T) {
 	}
 }
 
+func TestCompactionCompactAfterOverflowSummarizesRecentOnlyMedia(t *testing.T) {
+	model := compactionTestModel(1_000_000, 384_000)
+	publisher := &compactionTestPublisher{}
+	compaction := NewCompaction(CompactionDependencies{
+		Events:   publisher,
+		LLM:      compactionTextLLM("summary text"),
+		Settings: CompactionSettings{Auto: true, Tokens: compactionDefaultKeepTokens, Buffer: compactionDefaultBuffer},
+	})
+	name := "screenshot.png"
+	entries := []CompactionEntry{
+		userEntry(0, "look at the screenshot"),
+		{Seq: 1, Message: schema.SessionMessageAssistant{
+			ID: "msg_1", Type: "assistant",
+			Content: []schema.SessionMessageAssistantContent{
+				schema.SessionMessageAssistantTool{
+					Type: "tool", ID: "call_1", Name: "read",
+					State: schema.SessionMessageToolStateCompleted{Content: schema.ToolContents{
+						schema.ToolTextContent{Type: "text", Text: "Image read successfully"},
+						schema.ToolFileContent{
+							Type: "file", Mime: "image/png", Name: &name,
+							URI: "data:image/png;base64," + strings.Repeat("A", 4_000_000),
+						},
+					}},
+				},
+			},
+		}},
+	}
+
+	compacted, err := compaction.CompactAfterOverflow(CompactionInput{
+		SessionID: "ses_1",
+		Entries:   entries,
+		Model:     model,
+		Request:   compactionTestRequest(model, compactionIntPtr(384_000)),
+	})
+	if err != nil {
+		t.Fatalf("compact: %v", err)
+	}
+	if !compacted {
+		t.Fatalf("expected compaction for a recent-only history over the limit")
+	}
+	if len(publisher.published) != 2 {
+		t.Fatalf("published = %v", publisher.published)
+	}
+	if publisher.ended["text"] != "summary text" {
+		t.Fatalf("ended = %+v", publisher.ended)
+	}
+	if publisher.ended["recent"] != "" {
+		t.Fatalf("recent = %q, want an empty verbatim tail", publisher.ended["recent"])
+	}
+}
+
+func TestCompactionCompactIfNeededLeavesRecentOnlyHistoryForTheProvider(t *testing.T) {
+	model := compactionTestModel(1_000, 100)
+	publisher := &compactionTestPublisher{}
+	compaction := NewCompaction(CompactionDependencies{
+		Events:   publisher,
+		LLM:      compactionTextLLM("summary text"),
+		Settings: CompactionSettings{Auto: true, Tokens: compactionDefaultKeepTokens, Buffer: 100},
+	})
+	input := CompactionInput{
+		SessionID: "ses_1",
+		Entries:   []CompactionEntry{userEntry(0, "hello")},
+		Model:     model,
+		Request: *llm.NewRequest(llm.RequestInput{
+			Model:    model,
+			Messages: []llm.Message{llmschema.MessageUser(strings.Repeat("a", 4_000))},
+		}),
+	}
+
+	// The written request is over the limit, but the history fits the verbatim
+	// window: the threshold estimate can overstate a media-heavy request, so the
+	// conversation is left for the provider to accept or reject.
+	compacted, err := compaction.CompactIfNeeded(input)
+	if err != nil || compacted {
+		t.Fatalf("threshold compaction = %v, %v; want no compaction", compacted, err)
+	}
+	if len(publisher.published) != 0 {
+		t.Fatalf("published = %v", publisher.published)
+	}
+
+	// Once the provider actually overflows, the same history is summarized so
+	// the retry can fit.
+	compacted, err = compaction.CompactAfterOverflow(input)
+	if err != nil || !compacted {
+		t.Fatalf("overflow compaction = %v, %v; want compaction", compacted, err)
+	}
+	if publisher.ended["text"] != "summary text" {
+		t.Fatalf("ended = %+v", publisher.ended)
+	}
+}
+
+func TestCompactionManualKeepsNothingToCompactBehavior(t *testing.T) {
+	model := compactionTestModel(1_000_000, 384_000)
+	publisher := &compactionTestPublisher{}
+	compaction := NewCompaction(CompactionDependencies{
+		Events:   publisher,
+		LLM:      compactionTextLLM("summary text"),
+		Settings: CompactionSettings{Auto: true, Tokens: compactionDefaultKeepTokens, Buffer: compactionDefaultBuffer},
+	})
+	compacted, err := compaction.Compact(CompactionInput{
+		SessionID: "ses_1",
+		Entries:   []CompactionEntry{userEntry(0, "hello")},
+		Model:     model,
+		Request:   compactionTestRequest(model, compactionIntPtr(384_000)),
+	})
+	if err != nil || compacted {
+		t.Fatalf("compacted = %v err = %v", compacted, err)
+	}
+	if len(publisher.published) != 0 {
+		t.Fatalf("published = %v", publisher.published)
+	}
+}
+
 func TestCompactionCompactAfterOverflowSkipsWhenNoContextLimit(t *testing.T) {
 	model := compactionTestModel(0, 0)
 	publisher := &compactionTestPublisher{}

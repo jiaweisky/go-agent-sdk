@@ -21,6 +21,11 @@ const (
 	compactionDefaultKeepTokens   = 8_000
 	compactionToolOutputMaxChars  = 2_000
 	compactionSummaryOutputTokens = 4_096
+
+	// compactionReasonAuto marks a compaction the runner started because the
+	// request no longer fits; compactionReasonManual marks /compact.
+	compactionReasonAuto   = "auto"
+	compactionReasonManual = "manual"
 )
 
 //nolint:lll // prose prompt template
@@ -144,25 +149,30 @@ func (c *Compaction) CompactIfNeeded(input CompactionInput) (bool, error) {
 	if estimated <= limits.Context-max(output, c.config.Buffer) {
 		return false, nil
 	}
-	return c.CompactAfterOverflow(input)
+	return c.compact(input, compactionReasonAuto, true, false)
 }
 
 // Compact compacts the history on demand, regardless of the automatic
 // threshold. It reports whether anything was compacted.
 func (c *Compaction) Compact(input CompactionInput) (bool, error) {
-	return c.compact(input, "manual", false)
+	return c.compact(input, compactionReasonManual, false, false)
 }
 
 // CompactAfterOverflow compacts the history after the provider reported a context
 // overflow.
 func (c *Compaction) CompactAfterOverflow(input CompactionInput) (bool, error) {
-	return c.compact(input, "auto", true)
+	return c.compact(input, compactionReasonAuto, true, true)
 }
 
 // compact selects the history to summarize and publishes the summary. It skips
 // sessions whose model has no context limit unless requireLimit is false, so
 // manual compaction still works when the caller supplied no limits.
-func (c *Compaction) compact(input CompactionInput, reason string, requireLimit bool) (bool, error) {
+//
+// summarizeAll makes the selection fall back to the whole conversation when the
+// history fits the verbatim window. Only a real overflow passes it: a threshold
+// estimate can overstate a media-heavy request, and compacting everything then
+// would drop context the provider would have accepted.
+func (c *Compaction) compact(input CompactionInput, reason string, requireLimit, summarizeAll bool) (bool, error) {
 	limits := compactionModelLimits(input.Model)
 	contextLimit := 0
 	if limits != nil {
@@ -182,7 +192,17 @@ func (c *Compaction) compact(input CompactionInput, reason string, requireLimit 
 	}
 	previousSummary := compactionPreviousSummary(input.Entries)
 	if selected.Head == "" && previousSummary == nil {
-		return false, nil
+		// The whole history fits the verbatim window, so a normal selection has
+		// nothing to summarize. A real overflow still has to shrink the request
+		// when one recent entry carries a large inline payload (a base64
+		// screenshot, for example): summarize everything so the retry can fit.
+		// The threshold path leaves the request alone; the provider decides.
+		if !summarizeAll {
+			return false, nil
+		}
+		if selected, ok = compactionSelect(input.Entries, 0); !ok || selected.Head == "" {
+			return false, nil
+		}
 	}
 
 	var priorSummary, priorRecent string
