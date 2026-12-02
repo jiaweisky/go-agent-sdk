@@ -88,7 +88,10 @@ go-agent-sdk/
 │       └── protocols/utils/ protocol shared utilities
 └── cmd/            standalone commands
     ├── agentd/     multi-transport server and its packages
-    └── computer-mcp/ HTTP-first MCP server for the computer tools
+    ├── computer-mcp/ HTTP-first MCP server for the computer tools
+    ├── visionocr/      macOS Vision OCR helper
+    ├── visionocrwin/   Windows Media OCR helper
+    └── visionocrlinux/ Tesseract OCR helper
 ```
 
 - **Visibility rule (enforced):** no exported `pkg/...` symbol may reference an
@@ -110,8 +113,10 @@ go-agent-sdk/
 - `computer/` is the desktop-control layer. It exposes a `Scene` the agent
   reads, a platform `Backend`, `computer_*` tools, a locator/route graph,
   per-app profiles, and optional OCR grounding; the macOS backend uses the
-  Accessibility API and falls back to window capture, while the Windows backend
-  uses UI Automation for the scene and Win32 input for actions.
+  Accessibility API and falls back to window capture, the Windows backend uses
+  UI Automation for the scene and Win32 input for actions, and the Linux backend
+  uses AT-SPI over D-Bus for the scene and X11/XTEST for windows, capture, and
+  input.
 - `cmd/visionocr/` is a macOS-only Swift helper used by `computer_ocr`;
   `cmd/visionocrwin/` is the Windows helper built on Windows.Media.Ocr;
   `cmd/visionocrlinux/` wraps the Tesseract CLI and parses its TSV word boxes.

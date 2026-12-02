@@ -21,9 +21,9 @@ iterators, so it embeds cleanly in a CLI, a service, or a test.
 - **Built-in tools** — `read`, `write`, `edit`, `apply_patch`, `bash`, `glob`,
   `grep`, `webfetch`, `question`, `skill`, `todowrite`, plus `task`.
 - **Desktop control** — optional `pkg/computer` tools for observing and driving
-  macOS/Windows GUI apps: clicks (left/right/middle), context menus, keyboard,
-  drag/scroll, screenshots, OCR, app profiles, routes, and slider/icon captcha
-  solving. The chat and agentd integrations are opt-in and default to no
+  macOS, Windows, and Linux GUI apps: clicks (left/right/middle), context menus,
+  keyboard, drag/scroll, screenshots, OCR, app profiles, routes, and slider/icon
+  captcha solving. The chat and agentd integrations are opt-in and default to no
   registered tools; when using `pkg/computer` directly, an empty `Allow` permits
   every app.
 - **Permissions** — rule-based allow/deny/ask with per-session and per-agent rules,
@@ -255,8 +255,9 @@ Vision helper on macOS, the Windows Media OCR helper on Windows, and on Linux a
 small wrapper around the Tesseract CLI. Linux needs `tesseract-ocr` plus the
 language packs you use (`tesseract-ocr-eng`, `tesseract-ocr-chi-sim`, ...).
 `VISIONOCR_LANGUAGES` accepts an ordered comma list such as `en-US,zh-Hans` or
-Tesseract names such as `eng+chi_sim`; Linux defaults to `eng+chi_sim`. Without the
-helper OCR is unavailable; the rest of the tools still work.
+Tesseract names such as `eng+chi_sim`; Linux defaults to `eng+chi_sim`. Without
+the helper (or, on Linux, Tesseract itself) OCR is unavailable; the rest of the
+tools still work.
 
 ### Chat example
 
@@ -276,6 +277,9 @@ Or run directly:
 go run ./examples/chat --computer --computer-allow "Safari,WeCom"
 go run ./examples/chat --computer --computer-allow-all   # explicit broad access
 ```
+
+App names are platform-specific: for example `Safari` on macOS, `gnome-terminal`
+on Linux, and `notepad` on Windows.
 
 `--yolo` is independent and only controls permission prompts. On Linux without
 `DISPLAY`/`WAYLAND_DISPLAY`, or when the X display cannot be opened, chat prints
@@ -344,6 +348,9 @@ See [`docs/DESIGN-MEDIA.md`](docs/DESIGN-MEDIA.md).
   sandboxing / isolation, and media storage and provider-upload configuration.
   See [`docs/DESIGN-AGENTD.md`](docs/DESIGN-AGENTD.md) and
   [`docs/DESIGN-ISOLATION.md`](docs/DESIGN-ISOLATION.md).
+- **Computer MCP server** — `cmd/computer-mcp` exposes the `pkg/computer` tool
+  catalog over MCP Streamable HTTP for non-Go hosts, with per-session controller
+  isolation, bearer auth, and allowlist policy.
 
 ## Package layout
 
@@ -373,8 +380,12 @@ go-agent-sdk/
 │   ├── defs/       config and skill definitions loaded from markdown
 │   └── llm/        LLM internals (utils, protocols/utils)
 └── cmd/          commands
-    └── agentd/     multi-transport server + client, config, isolation, media,
-                    modelinfo, sandbox, sandboxmode, sandboxpolicy, storage
+    ├── agentd/         multi-transport server + client, config, isolation, media,
+    │                   modelinfo, sandbox, sandboxmode, sandboxpolicy, storage
+    ├── computer-mcp/   HTTP-first MCP server for the computer tools
+    ├── visionocr/      macOS Vision OCR helper
+    ├── visionocrwin/   Windows Media OCR helper
+    └── visionocrlinux/ Tesseract OCR helper
 ```
 
 > The public API is `pkg/...`; everything under `internal/` is implementation
