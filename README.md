@@ -193,9 +193,15 @@ and is validated before the handler runs.
 ## Desktop control (`pkg/computer`)
 
 `pkg/computer` is an optional GUI-automation layer. It implements a `Backend`
-for macOS (Accessibility + screen capture) and Windows (UI Automation + Win32
-input); the Linux AT-SPI backend is still a skeleton, so configured tools are
-skipped with a warning on Linux, including headless servers.
+for macOS (Accessibility + screen capture), Windows (UI Automation + Win32
+input), and Linux (AT-SPI over D-Bus + X11/XTEST). Linux tools require an X11
+display; on a headless host, or when the X display cannot be opened, they are
+skipped with a warning. GTK apps only expose their widget tree when
+`org.gnome.desktop.interface toolkit-accessibility` is enabled; otherwise the
+backend still provides a window-only scene for screenshots and coordinate
+actions. The Linux E2E fixture (`testdata/fixtureapplinux/fixture.py`, GTK3 via
+python3-gi) mirrors the main window and slider/icon captchas; run it with
+`COMPUTER_E2E=1 go test -run TestLinux ./pkg/computer`.
 
 The controller exposes 21 tools across three groups:
 
@@ -245,8 +251,12 @@ should add allow/ask/deny rules for both. The controller also accepts optional
 that is intended.
 
 `computer_ocr` needs the platform helper: `make visionocr` builds the macOS
-Vision helper, and `nmake visionocr` builds the Windows Media OCR helper. Without
-it OCR is unavailable; the rest of the tools still work.
+Vision helper on macOS, the Windows Media OCR helper on Windows, and on Linux a
+small wrapper around the Tesseract CLI. Linux needs `tesseract-ocr` plus the
+language packs you use (`tesseract-ocr-eng`, `tesseract-ocr-chi-sim`, ...).
+`VISIONOCR_LANGUAGES` accepts an ordered comma list such as `en-US,zh-Hans` or
+Tesseract names such as `eng+chi_sim`; Linux defaults to `eng+chi_sim`. Without the
+helper OCR is unavailable; the rest of the tools still work.
 
 ### Chat example
 
@@ -268,8 +278,11 @@ go run ./examples/chat --computer --computer-allow-all   # explicit broad access
 ```
 
 `--yolo` is independent and only controls permission prompts. On Linux without
-`DISPLAY`/`WAYLAND_DISPLAY`, or while the AT-SPI backend is unavailable, chat
-prints a warning and continues without computer tools.
+`DISPLAY`/`WAYLAND_DISPLAY`, or when the X display cannot be opened, chat prints
+a warning and continues without computer tools. Enable the GTK accessibility
+bridge with
+`gsettings set org.gnome.desktop.interface toolkit-accessibility true` to get
+the full widget tree (screenshots and coordinate actions work without it).
 
 ### agentd
 
@@ -297,8 +310,11 @@ The same client powers HTTP/SSE and A2A sessions, so both transports can use the
 tools. `permission` applies to both `computer_read` and `computer_act`; the
 default `deny` means enabling the block does not grant desktop access until the
 operator explicitly widens it. The process must run in a logged-in macOS GUI
-session with Accessibility and Screen Recording permission. Linux configured
-blocks are skipped with a warning (headless or while AT-SPI is a skeleton).
+session with Accessibility and Screen Recording permission. On Linux the daemon
+must run inside an X11 session; GTK apps need
+`toolkit-accessibility` enabled to expose their widget tree, and without it the
+backend falls back to screenshots plus coordinate actions. Windows needs an
+interactive desktop session and no extra permission.
 
 ## Media
 

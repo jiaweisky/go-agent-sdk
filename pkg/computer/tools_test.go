@@ -34,6 +34,8 @@ type fakeBackend struct {
 	synthesized      []SyntheticEvent
 	findAllowed      map[string]bool
 	findFailures     int
+	closeCalls       int
+	closeErr         error
 }
 
 func newFakeBackend() *fakeBackend {
@@ -46,6 +48,12 @@ func newFakeBackend() *fakeBackend {
 			}}},
 		},
 	}
+}
+
+func (f *fakeBackend) Close() error {
+	f.closeCalls++
+
+	return f.closeErr
 }
 
 func (f *fakeBackend) Frontmost(context.Context) (*Window, error) {
@@ -1625,5 +1633,22 @@ func TestScreenshot(t *testing.T) {
 	defer os.Remove(result.Path)
 	if result.MIME != "image/png" || result.Bytes != 3 {
 		t.Fatalf("Screenshot = %+v", result)
+	}
+}
+
+func TestControllerCloseCallsBackend(t *testing.T) {
+	backend := newFakeBackend()
+
+	controller, err := New(Options{Backend: backend})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	if err := controller.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if backend.closeCalls != 1 {
+		t.Fatalf("close calls = %d, want 1", backend.closeCalls)
 	}
 }

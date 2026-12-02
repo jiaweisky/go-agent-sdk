@@ -40,8 +40,9 @@ type ScanOptions struct {
 	MaxNodes int
 }
 
-// Backend is the platform layer the controller drives. The macOS implementation
-// walks the Accessibility tree; other platforms return ErrUnsupported.
+// Backend is the platform layer the controller drives. macOS uses the
+// Accessibility API, Windows uses UI Automation, and Linux uses AT-SPI over
+// D-Bus with X11/XTEST for windows, capture, and input.
 type Backend interface {
 	Frontmost(ctx context.Context) (*Window, error)
 	Find(ctx context.Context, app string) (*Window, error)
@@ -54,8 +55,8 @@ type Backend interface {
 }
 
 // Unavailable reports whether err means this host should skip computer tools
-// instead of failing startup: no interactive GUI session, the Linux AT-SPI
-// skeleton, or a Windows host without the UI Automation backend.
+// instead of failing startup: no interactive GUI session, a Linux host without
+// X11 or AT-SPI, or a Windows host without the UI Automation backend.
 func Unavailable(err error) bool {
 	if err == nil {
 		return false

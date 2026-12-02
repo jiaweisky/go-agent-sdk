@@ -116,9 +116,12 @@ fixture:
 	swiftc -o $(BIN)/fixtureapp testdata/fixtureapp/main.swift
 
 # Build the platform OCR helper used by computer_ocr.
-# macOS uses the Vision framework; Windows uses Windows.Media.Ocr.
+# macOS uses the Vision framework; Windows uses Windows.Media.Ocr; Linux wraps
+# the Tesseract CLI (install tesseract-ocr plus the language packs you need).
 ifeq ($(GOOS),windows)
 VISIONOCR_BUILD = $(GO) build -o $(BIN)/visionocr$(EXE) ./cmd/visionocrwin
+else ifeq ($(GOOS),linux)
+VISIONOCR_BUILD = $(GO) build -o $(BIN)/visionocr$(EXE) ./cmd/visionocrlinux
 else
 VISIONOCR_BUILD = swiftc -O -o $(BIN)/visionocr cmd/visionocr/main.swift -framework Vision -framework AppKit
 endif

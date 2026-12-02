@@ -108,9 +108,15 @@ func NewContext(ctx context.Context, p Params) (*agent.Client, error) {
 		opts.Title = &agent.TitleConfig{Auto: &auto}
 	}
 
+	var controller *computer.Controller
+
 	if p.Computer.EnabledComputer() {
-		controller, err := newComputerController(p)
+		var err error
+
+		controller, err = newComputerController(p)
 		if err != nil {
+			controller = nil
+
 			if computer.Unavailable(err) {
 				fmt.Fprintf(os.Stderr, "agentd: computer tools not registered: %v\n", err)
 			} else {
@@ -124,11 +130,20 @@ func NewContext(ctx context.Context, p Params) (*agent.Client, error) {
 
 	client, err := agent.NewClientContext(ctx, opts)
 	if err != nil {
+		if controller != nil {
+			_ = controller.Close()
+		}
+
 		return nil, err
 	}
 
 	if err := registerA2APeers(client, p.Peers); err != nil {
 		_ = client.Close()
+
+		if controller != nil {
+			_ = controller.Close()
+		}
+
 		return nil, err
 	}
 

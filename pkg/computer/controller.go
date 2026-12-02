@@ -65,6 +65,7 @@ type Controller struct {
 	runID         string
 	partial       map[string]bool
 	activeGoal    goalRef
+	closed        bool
 }
 
 type backendCloser interface {
@@ -76,6 +77,11 @@ func (c *Controller) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if c.closed {
+		return nil
+	}
+
+	c.closed = true
 	c.scene = nil
 	c.target = nil
 
@@ -372,6 +378,10 @@ type windowActivator interface {
 
 type windowSynthesizer interface {
 	synthesizeWindow(ctx context.Context, window *Window, event SyntheticEvent) error
+}
+
+type windowTargeter interface {
+	setTarget(window *Window)
 }
 
 func (c *Controller) activateLocked(ctx context.Context, app string) (*Window, error) {
@@ -745,8 +755,7 @@ func (c *Controller) Launch(ctx context.Context, app string) (*Window, error) {
 	}
 
 	if window, err := c.findAppLocked(ctx, name); err == nil {
-		c.target = window
-		c.scene = nil
+		c.setTargetLocked(window)
 
 		return window, nil
 	}
@@ -759,8 +768,7 @@ func (c *Controller) Launch(ctx context.Context, app string) (*Window, error) {
 	for {
 		window, err := c.findAppLocked(ctx, name)
 		if err == nil {
-			c.target = window
-			c.scene = nil
+			c.setTargetLocked(window)
 
 			return window, nil
 		}
@@ -774,6 +782,15 @@ func (c *Controller) Launch(ctx context.Context, app string) (*Window, error) {
 			return nil, ctx.Err()
 		case <-time.After(250 * time.Millisecond):
 		}
+	}
+}
+
+func (c *Controller) setTargetLocked(window *Window) {
+	c.target = window
+	c.scene = nil
+
+	if targeter, ok := c.backend.(windowTargeter); ok {
+		targeter.setTarget(window)
 	}
 }
 

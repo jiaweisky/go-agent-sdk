@@ -436,11 +436,16 @@ for the scene and Win32 input for actions, and needs no extra OS permission.
 Windows allow-list entries match the executable name (for example `notepad`),
 with UWP host processes reported by window title. The Windows OCR helper uses
 Windows.Media.Ocr and requires an OCR language pack (the language's "Basic
-typing" feature); `make visionocr` builds the host helper. On Linux, a configured
-computer block is skipped with a warning when the process has no GUI session
-(`DISPLAY` and `WAYLAND_DISPLAY` unset). The Linux AT-SPI backend is currently a
-skeleton, so a configured block is also skipped with a warning on a GUI Linux
-session until that backend is implemented.
+typing" feature); the Linux helper wraps the Tesseract CLI and needs
+`tesseract-ocr` plus the relevant language packs. `make visionocr` builds the
+host helper. On Linux, the backend
+uses AT-SPI over D-Bus for the widget tree and X11/XTEST for window discovery,
+screen capture, and input; a configured block is skipped with a warning when the
+process has no GUI session (`DISPLAY` and `WAYLAND_DISPLAY` unset) or the X
+display cannot be opened. GTK apps expose their widget tree only when
+`org.gnome.desktop.interface toolkit-accessibility` is enabled; without it the
+backend falls back to a window-only scene that still supports screenshots and
+coordinate actions.
 
 ### 5.2 Routing (in-process multiplexing)
 

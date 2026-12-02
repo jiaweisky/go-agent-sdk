@@ -101,6 +101,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if controller != nil {
+		defer controller.Close()
+	}
 
 	plugins := examplePlugins(console, options.yolo, controller)
 	clientOpts := append(

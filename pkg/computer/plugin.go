@@ -19,8 +19,8 @@ const SystemPrompt = `When a task involves controlling a GUI app, prefer the com
 - computer_act / computer_click_at (button=right) / computer_context_menu / computer_drag_at /
   computer_scroll_at / computer_key / computer_type
 - computer_slider_solve / computer_pick_icons auto-detect captchas; call them with no geometry first
-Do not fall back to osascript, screencapture, PowerShell SendKeys, AutoHotkey, or ad-hoc scripts
-unless the tools fail.
+Do not fall back to osascript, screencapture, PowerShell SendKeys, AutoHotkey, xdotool,
+wmctrl, or ad-hoc scripts unless the tools fail.
 Pass goal on actions for multi-step tasks so routes can be recorded.`
 
 // PluginOptions configures the computer plugin.
@@ -66,6 +66,8 @@ func PluginWithOptions(id string, controller *Controller, opts PluginOptions) ag
 				for _, done := range unregisters {
 					done()
 				}
+
+				_ = controller.Close()
 			}, nil
 		},
 	}

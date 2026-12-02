@@ -113,12 +113,16 @@ go-agent-sdk/
   Accessibility API and falls back to window capture, while the Windows backend
   uses UI Automation for the scene and Win32 input for actions.
 - `cmd/visionocr/` is a macOS-only Swift helper used by `computer_ocr`;
-  `cmd/visionocrwin/` is the Windows helper built on Windows.Media.Ocr.
+  `cmd/visionocrwin/` is the Windows helper built on Windows.Media.Ocr;
+  `cmd/visionocrlinux/` wraps the Tesseract CLI and parses its TSV word boxes.
   `make visionocr` builds the host helper. Windows needs an OCR language pack
-  (installed with the language's "Basic typing" feature); set
-  `VISIONOCR_LANGUAGES` to an ordered comma list such as `en-US,zh-Hans` to
-  choose the engine (the default is the account language profile). Neither
-  helper is part of the library build.
+  (installed with the language's "Basic typing" feature); Linux needs
+  `tesseract-ocr` plus language packs such as `tesseract-ocr-eng` and
+  `tesseract-ocr-chi-sim`. Set `VISIONOCR_LANGUAGES` to an ordered comma list
+  such as `en-US,zh-Hans` (Linux also accepts Tesseract names like `eng+chi_sim`;
+  its default is `eng+chi_sim`) to choose the engine. The Linux E2E test runs its OCR
+  assertions when `tesseract` and `eng` are installed, and skips them otherwise.
+  None of these helpers is part of the library build.
 - The Windows E2E fixture is `testdata/fixtureappwin/fixture.ps1`; run the
   desktop tests with `COMPUTER_E2E=1 go test ./pkg/computer`.
 - `examples/chat` computer tools are **off by default**. Enable them with
@@ -129,11 +133,19 @@ go-agent-sdk/
   daemon must run in an interactive desktop session; it needs no extra OS
   permission. Windows allow-list entries match the executable name (for example
   `notepad`); UWP host processes are reported by window title.
-- On Linux, computer tools are skipped with a warning when no GUI session is
-  present (`DISPLAY` and `WAYLAND_DISPLAY` unset). The current Linux AT-SPI
-  backend is still a skeleton, so configured computer tools are also skipped on
-  a GUI Linux session until that backend is implemented; the backend must run
-  inside a graphical session.
+- On Linux, computer tools require an X11 session: the backend reads windows,
+  captures the screen, and injects input through X11/XTEST, and reads the widget
+  tree through AT-SPI over D-Bus. Tools are skipped with a warning when no GUI
+  session is present (`DISPLAY` and `WAYLAND_DISPLAY` unset) or when the X
+  display cannot be opened. GTK apps only publish an accessible tree when
+  `org.gnome.desktop.interface toolkit-accessibility` is true
+  (`gsettings set org.gnome.desktop.interface toolkit-accessibility true`);
+  otherwise the backend falls back to a window-only scene that still supports
+  screenshots and coordinate actions. Input synthesis has no extra OS
+  permission. The Linux E2E fixture is
+  `testdata/fixtureapplinux/fixture.py` (GTK3 via python3-gi); it supports
+  `--captcha`, `--icon-captcha`, `--same-title`, and `--title`. Run the aligned
+  suite with `COMPUTER_E2E=1 go test -run TestLinux ./pkg/computer`.
 - `cmd/` holds standalone commands. `cmd/agentd` is the multi-transport server
   (HTTP/SSE and/or A2A, one client per configured server) with shared packages
   `cmd/agentd/config` (DTOs + validation), `client` (assembly), `media`,

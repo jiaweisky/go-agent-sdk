@@ -3,10 +3,12 @@ module github.com/jiaweisky/go-agent-sdk
 go 1.27.1
 
 require (
+	github.com/BurntSushi/xgb v0.0.0-20210121224620-deaf085860bc
 	github.com/a2aproject/a2a-go/v2 v2.6.0
 	github.com/a8m/envsubst v1.4.3
 	github.com/bmatcuk/doublestar v1.3.4
 	github.com/funnyfactor/mimetype v1.0.2
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/image v0.46.0
