@@ -1174,6 +1174,21 @@ func mediaPolicyForModel(model route.Model, agent core.AgentSelection, mp *core.
 		mimes = caps.MIMEs
 	}
 	routeName := model.Route.ID
+	// A payload that alone would fill the context window can never be sent, so
+	// omit it with a note instead of letting one oversized screenshot overflow
+	// the request and push the rest of the history out of context.
+	contextTokens := 0
+	if limits := model.Route.Defaults.Limits; limits != nil && limits.Context > 0 {
+		contextTokens = limits.Context
+	}
+	charsPerToken := core.DefaultInlineContextCharsPerToken
+	if mp != nil && mp.InlineContextCharsPerToken != 0 {
+		charsPerToken = mp.InlineContextCharsPerToken
+	}
+	inlinePayloadMaxChars := 0
+	if contextTokens > 0 && charsPerToken > 0 {
+		inlinePayloadMaxChars = contextTokens * charsPerToken
+	}
 	return mediaPolicy{reason: func(role, mime, source, data string) string {
 		src := llmschema.MediaSource(source)
 		if reason := mediaFeasibilityReason(entry.Media, input, forms, mimes, role, mime, src); reason != "" {
@@ -1183,14 +1198,23 @@ func mediaPolicyForModel(model route.Model, agent core.AgentSelection, mp *core.
 			return reason
 		}
 		if src == llmschema.MediaSourceInline {
+			if inlinePayloadMaxChars > 0 && len(data) > inlinePayloadMaxChars {
+				return string(schema.AttachmentOmitTooLarge)
+			}
 			if _, err := utils.ValidateMedia(routeName, llmschema.MediaPart{Type: "media", MediaType: mime, Data: data}, entry.Media.MIMEs); err != nil {
 				return string(schema.AttachmentOmitInvalidPayload)
 			}
 		}
 		return ""
 	}, detail: func(role, mime, source, data string) string {
+		if source != string(llmschema.MediaSourceInline) {
+			return ""
+		}
 		// Only the size gates carry a fixable hint: the accepted limit.
-		if mp == nil || source != string(llmschema.MediaSourceInline) {
+		if inlinePayloadMaxChars > 0 && len(data) > inlinePayloadMaxChars {
+			return fmt.Sprintf("limit %d tokens", contextTokens)
+		}
+		if mp == nil {
 			return ""
 		}
 		raw, err := inlineBytes(data)

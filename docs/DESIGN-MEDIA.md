@@ -956,6 +956,7 @@ media:
   inlineLimitBytes:                 # per-modality size budget (raw bytes); over it cannot be inlined
     default: 262144                 # a bare number sets every modality
     video: 2097152
+  inlineContextCharsPerToken: 4     # bound one inline payload to context × N base64 chars (0 = SDK default 4, negative lifts)
   prefer: [file, inline]            # order of wire forms the policy attempts: inline | url | file
   upload: true                      # allow producing a non-inline form: url via the MediaStore, file via the provider's Files API
   downsample: true                  # over budget -> shrink first (images in-process; audio/video via the host ffmpeg hook), whatever source is picked next
@@ -988,6 +989,16 @@ workspace** (which may be a read-only shared source); the A2A `inboundMedia: spo
 provider-independent `MediaStore`) is valid — the only way to reach a provider that fetches urls
 (vLLM) — and is provider-agnostic. When the provider cannot carry a url, the URL is kept in the
 text note instead of being dropped silently.
+
+**Context bound.** Independently of the operator limits above, every inline payload (user
+attachment or tool result) is bounded by the model context window: a payload longer than
+`Context × MediaPolicy.InlineContextCharsPerToken` base64 characters cannot fit the window even on
+its own, so it is omitted with the `too_large` reason before the request is built. The bound
+defaults to `core.DefaultInlineContextCharsPerToken` (4, the loosest base64 tokenization — one
+screenshot cannot be mistaken for fitting when it cannot); a negative value lifts it. This keeps a
+single oversized payload from overflowing the request and forcing a compaction that drops the rest
+of the history, and it is reported through the same `session.next.attachment.omitted` event as the
+other omissions. agentd spells it `media.delivery.inlineContextCharsPerToken`.
 
 **Downsample.**
 - Applies whenever a byte-backed payload exceeds its modality's `inlineLimitBytes` and `downsample` is on — it is

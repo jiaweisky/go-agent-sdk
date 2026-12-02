@@ -190,8 +190,9 @@ func TestConfigExposesMediaStorageAndBody(t *testing.T) {
 			Name: "a", Kind: "http", Agents: []string{"build"},
 			Media: &config.ServerMediaConfig{
 				Delivery: &config.MediaDeliveryConfig{
-					InlineLimitBytes: config.MediaSizeLimit{Default: 1024, Image: 2048},
-					AllowUploads:     true,
+					InlineLimitBytes:           config.MediaSizeLimit{Default: 1024, Image: 2048},
+					InlineContextCharsPerToken: 2,
+					AllowUploads:               true,
 				},
 				Uploads: &config.MediaUploadsConfig{URLHost: &config.StorageConfig{
 					Backend: "http", URL: "https://user:tok@store.example/", Auth: "bearer", Token: "s3cret",
@@ -207,6 +208,7 @@ func TestConfigExposesMediaStorageAndBody(t *testing.T) {
 	}
 	for _, want := range []string{
 		`"inlineLimitBytes":{"default":1024,"image":2048}`,
+		`"inlineContextCharsPerToken":2`,
 		`"allowUploads":true`,
 		`"uploads":{"urlHost":{"backend":"http","url":"https://store.example/"`,
 		`"presignSecret":{"configured":true,"redacted":true}`,

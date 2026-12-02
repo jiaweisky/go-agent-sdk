@@ -67,6 +67,12 @@ func (l MediaSizeLimits) Validate(field string) error {
 	return nil
 }
 
+// DefaultInlineContextCharsPerToken is the default bound on one inline payload
+// relative to the model context window: four base64 characters per token is the
+// loosest reading of a tokenizer on base64, so a payload above
+// context × this many characters cannot fit the window even on its own.
+const DefaultInlineContextCharsPerToken = 4
+
 // MediaPolicy is the operator-owned inbound media delivery policy. When set on
 // ClientOptions it decides, per inbound attachment, whether media reaches the
 // model inline, as an http(s) url, as a provider file reference, or (last
@@ -77,6 +83,12 @@ type MediaPolicy struct {
 	// larger than its modality's budget cannot be inlined, and is shrunk first
 	// when Downsample is set. Zero lifts the budget.
 	InlineLimitBytes MediaSizeLimits
+	// InlineContextCharsPerToken bounds one inline payload against the model
+	// context window: a payload longer than context × this many base64
+	// characters cannot fit the window even on its own, so it is omitted with a
+	// note instead of overflowing the request. Zero keeps
+	// DefaultInlineContextCharsPerToken; a negative value lifts the bound.
+	InlineContextCharsPerToken int
 	// Prefer is the order of sources the policy attempts (file, url, inline).
 	// Empty means [file, inline]. "url" is produced by the provider-independent
 	// MediaStore; "file" by the provider's Files API.

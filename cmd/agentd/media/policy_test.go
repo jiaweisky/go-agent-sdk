@@ -16,12 +16,13 @@ func TestDeliveryPolicyNil(t *testing.T) {
 
 func TestDeliveryPolicyExpandsRoot(t *testing.T) {
 	cfg := &config.MediaDeliveryConfig{
-		InlineLimitBytes: config.MediaSizeLimit{Default: 262144},
-		Prefer:           []string{"file", "inline"},
-		AllowUploads:     true,
-		Downsample:       true,
-		Spool:            &config.MediaSpoolConfig{Dir: "{Root}/data/spool"},
-		MaxBytes:         config.MediaSizeLimit{Default: 52428800},
+		InlineLimitBytes:           config.MediaSizeLimit{Default: 262144},
+		InlineContextCharsPerToken: 2,
+		Prefer:                     []string{"file", "inline"},
+		AllowUploads:               true,
+		Downsample:                 true,
+		Spool:                      &config.MediaSpoolConfig{Dir: "{Root}/data/spool"},
+		MaxBytes:                   config.MediaSizeLimit{Default: 52428800},
 	}
 	policy := DeliveryPolicy(cfg, "/state/srv")
 	if policy == nil {
@@ -35,6 +36,9 @@ func TestDeliveryPolicyExpandsRoot(t *testing.T) {
 	}
 	if policy.InlineLimitBytes.For("image") != 262144 || policy.MaxBytes.For("video") != 52428800 || !policy.Upload || !policy.Downsample {
 		t.Fatalf("policy = %+v", policy)
+	}
+	if policy.InlineContextCharsPerToken != 2 {
+		t.Fatalf("inlineContextCharsPerToken = %d, want 2", policy.InlineContextCharsPerToken)
 	}
 	if err := policy.Validate(); err != nil {
 		t.Fatalf("converted policy should validate: %v", err)

@@ -132,6 +132,10 @@ func (m *ServerMediaConfig) Validate() error {
 type MediaDeliveryConfig struct {
 	// InlineLimitBytes is the per-modality size budget (raw bytes).
 	InlineLimitBytes MediaSizeLimit `yaml:"inlineLimitBytes"`
+	// InlineContextCharsPerToken bounds one inline payload against the model
+	// context window (context × this many base64 characters). Zero keeps the
+	// SDK default (4); a negative value lifts the bound.
+	InlineContextCharsPerToken int `yaml:"inlineContextCharsPerToken"`
 	// Prefer is the source order (providerFile, url, inline); empty means
 	// [providerFile, inline].
 	Prefer []string `yaml:"prefer"`

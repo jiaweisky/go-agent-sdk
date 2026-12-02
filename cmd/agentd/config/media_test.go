@@ -82,6 +82,21 @@ func TestValidateMediaDelivery(t *testing.T) {
 	if err := (&MediaDeliveryConfig{Prefer: []string{"providerFile"}, Spool: &MediaSpoolConfig{Dir: "{Root}/data/spool"}}).Validate(); err != nil {
 		t.Fatalf("a well-formed policy should validate: %v", err)
 	}
+	// The inline context bound reads a negative value as "lift the bound", so it
+	// must not be rejected like the byte budgets above.
+	if err := (&MediaDeliveryConfig{InlineContextCharsPerToken: -1}).Validate(); err != nil {
+		t.Fatalf("a negative inline context bound should validate: %v", err)
+	}
+}
+
+func TestMediaDeliveryUnmarshalInlineContextBound(t *testing.T) {
+	var cfg MediaDeliveryConfig
+	if err := yaml.Unmarshal([]byte("inlineContextCharsPerToken: 6"), &cfg); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if cfg.InlineContextCharsPerToken != 6 {
+		t.Fatalf("inlineContextCharsPerToken = %d, want 6", cfg.InlineContextCharsPerToken)
+	}
 }
 
 func TestMediaSizeLimitUnmarshal(t *testing.T) {

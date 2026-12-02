@@ -251,11 +251,14 @@ type mediaUploadsView struct {
 
 type mediaDeliveryView struct {
 	InlineLimitBytes *mediaSizeLimitView `json:"inlineLimitBytes,omitempty"`
-	Prefer           []string            `json:"prefer,omitempty"`
-	AllowUploads     bool                `json:"allowUploads,omitempty"`
-	Downsample       bool                `json:"downsample,omitempty"`
-	SpoolDir         string              `json:"spoolDir,omitempty"`
-	MaxBytes         *mediaSizeLimitView `json:"maxBytes,omitempty"`
+	// InlineContextCharsPerToken is the inline payload bound relative to the
+	// model context window (0 = SDK default, negative = lifted).
+	InlineContextCharsPerToken int                 `json:"inlineContextCharsPerToken,omitempty"`
+	Prefer                     []string            `json:"prefer,omitempty"`
+	AllowUploads               bool                `json:"allowUploads,omitempty"`
+	Downsample                 bool                `json:"downsample,omitempty"`
+	SpoolDir                   string              `json:"spoolDir,omitempty"`
+	MaxBytes                   *mediaSizeLimitView `json:"maxBytes,omitempty"`
 }
 
 // mediaSizeLimitView is a per-modality byte budget. It mirrors
@@ -808,11 +811,12 @@ func mediaDeliveryViewOf(m *config.MediaDeliveryConfig) *mediaDeliveryView {
 	}
 
 	view := &mediaDeliveryView{
-		InlineLimitBytes: mediaSizeLimitViewOf(m.InlineLimitBytes),
-		Prefer:           m.Prefer,
-		AllowUploads:     m.AllowUploads,
-		Downsample:       m.Downsample,
-		MaxBytes:         mediaSizeLimitViewOf(m.MaxBytes),
+		InlineLimitBytes:           mediaSizeLimitViewOf(m.InlineLimitBytes),
+		InlineContextCharsPerToken: m.InlineContextCharsPerToken,
+		Prefer:                     m.Prefer,
+		AllowUploads:               m.AllowUploads,
+		Downsample:                 m.Downsample,
+		MaxBytes:                   mediaSizeLimitViewOf(m.MaxBytes),
 	}
 
 	if m.Spool != nil {

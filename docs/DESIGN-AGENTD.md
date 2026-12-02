@@ -14,6 +14,7 @@
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | `servers[].media.delivery` gains `inlineContextCharsPerToken`: the inline payload bound relative to the model context window (`context × N` base64 characters; `0` keeps the SDK default 4, a negative value lifts it). One oversized payload — a large screenshot tool result, for example — is omitted with the `too_large` reason before the request is built, so it cannot overflow the request and force a compaction that drops the rest of the history. `/api/config` reports it; no `schemaVersion` change (additive, omitted when unset). |
 | 2026-10-26 | Removed `cmd/agentd-supervisor` and its `supervisor_command` adapter. The control API remains the supported dynamic-project surface; a host supervisor is now the host's own implementation. |
 | 2026-10-26 | A2A card and capability expansion: `cards[].cardPath`, `defaultInputModes`, `defaultOutputModes`, and `extended` overrides; per-server `transports` (`jsonrpc`/`rest`), `pushNotifications`, and `signing` (PEM key; signatures computed). `pathPrefix` is now included in origin-built card endpoints; `baseURL` remains the complete public base when set. Push config data stays client-supplied; capability flags are derived from the wiring, not hand-authored. gRPC is intentionally not supported: its fixed service path would require tenant dispatch or a port per agent. |
 | 2026-10-26 | Renamed the Go model set type `config.Catalog` to `config.ModelRegistry` (`NewModelRegistry`, `Config.ModelRegistry()`, file `cmd/agentd/config/modelregistry.go`), and the `Params` field to `ModelRegistry`; the user-facing `models:` block is now described as the **model registry**. No config or wire change. |
@@ -236,6 +237,7 @@ servers:
     media:                              # inbound delivery policy + upload destinations
       delivery:                         # operator-owned, {M16}
         inlineLimitBytes: 262144        # or per-modality: { default: 262144, video: 2097152 }
+        inlineContextCharsPerToken: 4   # bound one inline payload to context × N base64 chars (0 = SDK default 4, negative lifts)
         prefer: [providerFile, inline]  # order: inline | url | providerFile
         allowUploads: true              # enables url hosting and provider Files API
         downsample: true                # images in-SDK; audio/video via ffmpeg (on PATH; soft-fail)
@@ -296,7 +298,7 @@ full `ModelConfig`; a server only selects **ids**:
 |---|---|---|
 | `name` / `kind` / `listen` / `root` / `workingDirectory` / `configDirs` / `models` / `defaultModel` / `host` / `pathPrefix` | both | bind + routing + models |
 | `inboundPermissions` / `keepAlive` / `dropErroredTurns` / `tls` / `allowInsecure` | both | `dropErroredTurns` defaults **true** |
-| `media` + `maxBodyBytes` | both | `media.delivery` is the inbound policy (`DESIGN-MEDIA` {M16}): `inlineLimitBytes`, `prefer` ∈ `inline`/`url`/`providerFile`, `allowUploads`, `downsample`, `spool`, `maxBytes` (size keys are per-modality: a number or `{default, image, audio, video, file}`). `media.uploads.urlHost` is the provider-independent URL store ({M17}): `backend` (`http`/`local`/`s3`/`cos`), `auth` (`none`/`basic`/`bearer`), `token`/`header`+`value`, `presignSecret`/`presignTTL`, or `s3`/`cos` credentials. The provider Files API is declared by top-level `providerFileAPIs.<name>` and selected per model with `models[].providerFileAPI` (requires an explicit `models[].providerID`). `maxBodyBytes` caps an HTTP request body. Unset = inline-first fallback. |
+| `media` + `maxBodyBytes` | both | `media.delivery` is the inbound policy (`DESIGN-MEDIA` {M16}): `inlineLimitBytes`, `inlineContextCharsPerToken` (bound one inline payload to `context × N` base64 chars; `0` = SDK default 4, negative lifts), `prefer` ∈ `inline`/`url`/`providerFile`, `allowUploads`, `downsample`, `spool`, `maxBytes` (size keys are per-modality: a number or `{default, image, audio, video, file}`). `media.uploads.urlHost` is the provider-independent URL store ({M17}): `backend` (`http`/`local`/`s3`/`cos`), `auth` (`none`/`basic`/`bearer`), `token`/`header`+`value`, `presignSecret`/`presignTTL`, or `s3`/`cos` credentials. The provider Files API is declared by top-level `providerFileAPIs.<name>` and selected per model with `models[].providerFileAPI` (requires an explicit `models[].providerID`). `maxBodyBytes` caps an HTTP request body. Unset = inline-first fallback. |
 | `questions` | both | the `question` tool policy: `park` or `decline`; default **`decline`** for a2a (an A2A client polls task state and cannot answer), **`park`** for http |
 | `auth` | both | bearer only: `auth: {type: bearer, token: ...}` (required for non-loopback binds) |
 | `agents` | both | http = reachable allow-list; a2a = exposed agents |

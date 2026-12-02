@@ -30,12 +30,13 @@ func DeliveryPolicy(cfg *config.MediaDeliveryConfig, root string) *core.MediaPol
 	}
 
 	return &core.MediaPolicy{
-		InlineLimitBytes: sizeLimits(cfg.InlineLimitBytes),
-		Prefer:           prefer,
-		Upload:           cfg.AllowUploads,
-		Downsample:       cfg.Downsample,
-		Spool:            spool,
-		MaxBytes:         sizeLimits(cfg.MaxBytes),
+		InlineLimitBytes:           sizeLimits(cfg.InlineLimitBytes),
+		InlineContextCharsPerToken: cfg.InlineContextCharsPerToken,
+		Prefer:                     prefer,
+		Upload:                     cfg.AllowUploads,
+		Downsample:                 cfg.Downsample,
+		Spool:                      spool,
+		MaxBytes:                   sizeLimits(cfg.MaxBytes),
 	}
 }
 

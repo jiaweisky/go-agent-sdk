@@ -432,6 +432,8 @@ SessionRunner.Run(sessionID, force)
 ```
 
 > Context compaction depends on the model's `Limits` (`ModelInfo.Limit` → route defaults → `compactionModelLimits`). **When `Limits` is unset, automatic compaction is disabled**, and an over-long request fails directly with a provider 400. The SDK does not ship a model catalog; the caller supplies `Context`/`Output` limits as needed. Besides automatic compaction (threshold-triggered) and post-overflow compaction, `Session.Compact(ctx)` provides **manual compaction** (on an idle session, no `Limits` needed, with `reason` recorded as `manual`).
+>
+> **Inline media bound.** The threshold estimate deliberately over-weights base64, so it can trip before the provider would reject a request. To keep one oversized payload (a 10 MB screenshot, for example) from overflowing the request and forcing a compaction that drops the rest of the history, the runner bounds a single inline payload against the context window: a payload longer than `Context × MediaPolicy.InlineContextCharsPerToken` base64 characters cannot fit even on its own, so it is replaced by a text note (`too_large`, published as `session.next.attachment.omitted`). The bound defaults to `core.DefaultInlineContextCharsPerToken` (4, the loosest base64 tokenization); set `InlineContextCharsPerToken` on the media policy to tighten or widen it, or a negative value to lift it. Only the threshold path leaves the request to the provider; a request the provider does reject still compacts everything and retries.
 
 ### 6.2 Agent definition
 

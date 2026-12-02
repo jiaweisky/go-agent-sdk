@@ -211,6 +211,7 @@ servers:
     media:
       delivery:
         inlineLimitBytes: 262144              # size budget: over this cannot be inlined
+        inlineContextCharsPerToken: 4         # bound one inline payload to context × N chars (0 = default 4, negative lifts)
         prefer: [providerFile, inline]        # first feasible source; url is hosted or caller URL
         allowUploads: true                    # provider Files API and/or url hosting
         downsample: true                      # over budget -> shrink first, whatever source is picked next
