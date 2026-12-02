@@ -2,6 +2,13 @@ import AppKit
 
 let statePath = ProcessInfo.processInfo.environment["FIXTURE_STATE"] ?? ""
 
+let arguments = CommandLine.arguments
+let sameTitle = arguments.contains("--same-title")
+var windowTitle = "Computer Fixture"
+if let index = arguments.firstIndex(of: "--title"), index + 1 < arguments.count {
+    windowTitle = arguments[index + 1]
+}
+
 func record(_ key: String) {
     guard !statePath.isEmpty else { return }
 
@@ -24,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let rect = NSRect(x: 120, y: 120, width: 480, height: 320)
         window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
-        window.title = "Computer Fixture"
+        window.title = windowTitle
 
         let content = NSView(frame: rect)
         window.contentView = content
@@ -69,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        captcha = CaptchaController()
+        captcha = CaptchaController(title: sameTitle ? windowTitle : "请完成拼图验证")
         iconCaptcha = IconCaptchaController()
 
         if CommandLine.arguments.contains("--captcha") {
@@ -223,6 +230,8 @@ final class CaptchaTrackView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        record("slider-track")
+
         let point = convert(event.locationInWindow, from: nil)
         guard point.x >= thumbX && point.x <= thumbX + thumbSize.width else { return }
         dragging = true
@@ -267,11 +276,11 @@ final class CaptchaController: NSObject {
     let message: NSTextField
     var resetWorkItem: DispatchWorkItem?
 
-    override init() {
+    init(title: String = "请完成拼图验证") {
         let rect = NSRect(x: 260, y: 200, width: 420, height: 320)
         window = NSWindow(contentRect: rect, styleMask: [.titled, .closable],
                           backing: .buffered, defer: false)
-        window.title = "请完成拼图验证"
+        window.title = title
 
         let content = NSView(frame: rect)
         window.contentView = content

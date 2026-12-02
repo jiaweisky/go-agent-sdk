@@ -59,6 +59,16 @@ func TestFixtureE2E(t *testing.T) {
 	defer cancel()
 
 	scene := waitForScene(t, ctx, controller, appName)
+	nameField := scene.Find("AXTextField")
+	if len(nameField) == 0 {
+		t.Fatalf("Name field not found in %d nodes", scene.Count())
+	}
+
+	if _, err := controller.Act(ctx, nameField[0].ID, "setValue", map[string]any{"value": "hello"}); err != nil {
+		t.Fatalf("setValue: %v", err)
+	}
+
+	scene = waitForValue(t, ctx, controller, appName, "hello")
 	save := scene.Find("Save")
 	if len(save) == 0 {
 		t.Fatalf("Save button not found in %d nodes", scene.Count())
@@ -125,6 +135,273 @@ func TestFixtureE2E(t *testing.T) {
 	}
 
 	waitForState(t, state, "right")
+}
+
+func startFixtureProcess(t *testing.T, binary, state string, args ...string) *exec.Cmd {
+	t.Helper()
+
+	cmd := exec.Command(binary, args...)
+	cmd.Env = append(os.Environ(), "FIXTURE_STATE="+state)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start fixture: %v", err)
+	}
+
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+
+	return cmd
+}
+
+func TestLaunchThenClickE2E(t *testing.T) {
+	if os.Getenv("COMPUTER_E2E") == "" {
+		t.Skip("set COMPUTER_E2E=1 to run the desktop integration test")
+	}
+
+	if _, err := exec.LookPath("swiftc"); err != nil {
+		t.Skip("swiftc not available")
+	}
+
+	const appA = "fixturelauncha"
+	const appB = "fixturelaunchb"
+
+	binaryA := buildFixture(t, appA)
+	binaryB := buildFixture(t, appB)
+
+	stateA := filepath.Join(t.TempDir(), "state-a.log")
+	stateB := filepath.Join(t.TempDir(), "state-b.log")
+
+	startFixtureProcess(t, binaryA, stateA, "--title", "Fixture A")
+
+	startedB := false
+	controller, err := New(Options{
+		Launch: func(context.Context, string, string) error {
+			if !startedB {
+				startFixtureProcess(t, binaryB, stateB, "--title", "Fixture B")
+				startedB = true
+			}
+
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	waitForTitle(t, ctx, controller, appA, "Fixture A", nil)
+
+	window, err := controller.Launch(ctx, appB)
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+
+	if window == nil || window.PID == 0 {
+		t.Fatalf("launched window = %+v", window)
+	}
+
+	scene := waitForTitle(t, ctx, controller, appB, "Fixture B", nil)
+	shot, err := controller.Screenshot(ctx)
+	if err != nil {
+		t.Fatalf("Screenshot: %v", err)
+	}
+
+	if shot.Window == nil {
+		t.Fatal("screenshot has no window bounds")
+	}
+
+	save := scene.Find("Save")
+	if len(save) == 0 {
+		t.Fatal("Save button not found after launch")
+	}
+
+	if err := pressFixture(t, ctx, controller, appB, save[0].ID); err != nil {
+		t.Fatalf("press: %v", err)
+	}
+
+	waitForState(t, stateB, "save")
+}
+
+func TestFindKeepsTargetE2E(t *testing.T) {
+	if os.Getenv("COMPUTER_E2E") == "" {
+		t.Skip("set COMPUTER_E2E=1 to run the desktop integration test")
+	}
+
+	if _, err := exec.LookPath("swiftc"); err != nil {
+		t.Skip("swiftc not available")
+	}
+
+	const appName = "fixturefind"
+
+	binary := buildFixture(t, appName)
+	state := filepath.Join(t.TempDir(), "state.log")
+	startFixtureProcess(t, binary, state)
+
+	controller, err := New(Options{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	waitForTitle(t, ctx, controller, appName, "Computer Fixture", nil)
+	before := controller.Target()
+
+	if _, err := controller.Find(ctx, "Save"); err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+
+	after := controller.Target()
+	if before == nil || after == nil || before.PID != after.PID ||
+		before.App != after.App || before.Title != after.Title {
+		t.Fatalf("target changed: before=%+v after=%+v", before, after)
+	}
+}
+
+func windowWidth(scene *Scene) float64 {
+	if scene == nil || len(scene.Nodes) == 0 {
+		return -1
+	}
+
+	return scene.Nodes[0].Bounds.W
+}
+
+func TestSamePIDWindowSwitchE2E(t *testing.T) {
+	if os.Getenv("COMPUTER_E2E") == "" {
+		t.Skip("set COMPUTER_E2E=1 to run the desktop integration test")
+	}
+
+	if _, err := exec.LookPath("swiftc"); err != nil {
+		t.Skip("swiftc not available")
+	}
+
+	const appName = "fixturewindows"
+
+	binary := buildFixture(t, appName)
+	state := filepath.Join(t.TempDir(), "state.log")
+	startFixtureProcess(t, binary, state)
+
+	controller, err := New(Options{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	mainScene := waitForTitle(t, ctx, controller, appName, "Computer Fixture", func(scene *Scene) bool {
+		w := windowWidth(scene)
+
+		return w >= 0 && w > 460
+	})
+	mainTarget := controller.Target()
+
+	captchaButton := mainScene.Find("Captcha")
+	if len(captchaButton) == 0 {
+		t.Fatal("Captcha button not found")
+	}
+
+	if _, err := controller.Act(ctx, captchaButton[0].ID, "press", nil); err != nil {
+		t.Fatalf("open captcha: %v", err)
+	}
+
+	sliderScene := waitForTitle(t, ctx, controller, appName, "请完成拼图验证", func(scene *Scene) bool {
+		w := windowWidth(scene)
+
+		return w >= 0 && w < 460
+	})
+	sliderTarget := controller.Target()
+
+	if mainTarget == nil || sliderTarget == nil || mainTarget.PID != sliderTarget.PID {
+		t.Fatalf("targets = %+v / %+v, want the same PID", mainTarget, sliderTarget)
+	}
+
+	if mainScene.Window == sliderScene.Window {
+		t.Fatalf("window title did not change: %+v", mainScene.Window)
+	}
+
+	var closeButton *Node
+	for _, node := range sliderScene.Find("AXButton") {
+		if node.Bounds.W > 24 || node.Bounds.H > 24 {
+			continue
+		}
+
+		if closeButton == nil || node.Bounds.X < closeButton.Bounds.X {
+			closeButton = node
+		}
+	}
+
+	if closeButton == nil {
+		t.Fatalf("slider close button not found: %v", sliderScene.Nodes)
+	}
+
+	if _, err := controller.Act(ctx, closeButton.ID, "press", nil); err != nil {
+		t.Fatalf("close slider: %v", err)
+	}
+
+	scene := waitForTitle(t, ctx, controller, appName, "Computer Fixture", func(scene *Scene) bool {
+		w := windowWidth(scene)
+
+		return w >= 0 && w > 460
+	})
+	save := scene.Find("Save")
+	if len(save) == 0 {
+		t.Fatal("Save button not found after closing slider")
+	}
+
+	if err := pressFixture(t, ctx, controller, appName, save[0].ID); err != nil {
+		t.Fatalf("press: %v", err)
+	}
+
+	waitForState(t, state, "save")
+}
+
+func TestSameTitleWindowE2E(t *testing.T) {
+	if os.Getenv("COMPUTER_E2E") == "" {
+		t.Skip("set COMPUTER_E2E=1 to run the desktop integration test")
+	}
+
+	if _, err := exec.LookPath("swiftc"); err != nil {
+		t.Skip("swiftc not available")
+	}
+
+	const appName = "fixturesametitle"
+
+	binary := buildFixture(t, appName)
+	state := filepath.Join(t.TempDir(), "state.log")
+	startFixtureProcess(t, binary, state, "--captcha", "--same-title")
+
+	controller, err := New(Options{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	scene := waitForTitle(t, ctx, controller, appName, "Computer Fixture", func(scene *Scene) bool {
+		w := windowWidth(scene)
+
+		return w >= 0 && w < 460
+	})
+	_, track := captchaRegions(scene.Nodes[0].Bounds)
+
+	if err := controller.Synthesize(ctx, SyntheticEvent{
+		Kind: "click",
+		X:    int(track.X + track.W/2),
+		Y:    int(track.Y + track.H/2),
+	}); err != nil {
+		t.Fatalf("click same-title track: %v", err)
+	}
+
+	waitForState(t, state, "slider-track")
 }
 
 func buildFixture(t *testing.T, name string) string {
@@ -210,6 +487,55 @@ func waitForState(t *testing.T, path, want string) {
 
 	data, _ := os.ReadFile(path)
 	t.Fatalf("state %q not recorded; file=%q", want, string(data))
+}
+
+func waitForTitle(t *testing.T, ctx context.Context, controller *Controller, appName, title string,
+	ready func(*Scene) bool) *Scene {
+	t.Helper()
+
+	var last string
+	for attempt := 0; attempt < 100; attempt++ {
+		scene, err := controller.ObserveApp(ctx, appName)
+		if err == nil && strings.Contains(scene.Window, title) && (ready == nil || ready(scene)) {
+			return scene
+		}
+
+		if err == nil {
+			last = scene.Window
+		} else {
+			last = err.Error()
+		}
+
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	t.Fatalf("window %q never became ready: %s", title, last)
+
+	return nil
+}
+
+func waitForValue(t *testing.T, ctx context.Context, controller *Controller, appName, value string) *Scene {
+	t.Helper()
+
+	var last string
+	for attempt := 0; attempt < 100; attempt++ {
+		scene, err := controller.ObserveApp(ctx, appName)
+		if err == nil && len(scene.Find(value)) > 0 {
+			return scene
+		}
+
+		if err == nil {
+			last = scene.Window
+		} else {
+			last = err.Error()
+		}
+
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	t.Fatalf("value %q never appeared: %s", value, last)
+
+	return nil
 }
 
 // TestCaptchaE2E drives the simulated slide-to-fit captcha in the fixture
