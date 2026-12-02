@@ -1278,6 +1278,17 @@ func (b *windowsBackend) setWindowLocked(pid uint32, hwnd uintptr) {
 	b.hwnd = hwnd
 }
 
+func (b *windowsBackend) Close() error {
+	return winComRun(func() error {
+		b.resetLocked()
+		b.pid = 0
+		b.hwnd = 0
+		b.pendingHwnd = 0
+
+		return nil
+	})
+}
+
 func (b *windowsBackend) Perform(ctx context.Context, ref, action string, args map[string]any) error {
 	if err := ctx.Err(); err != nil {
 		return err

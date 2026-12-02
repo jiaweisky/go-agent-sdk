@@ -67,6 +67,25 @@ type Controller struct {
 	activeGoal    goalRef
 }
 
+type backendCloser interface {
+	Close() error
+}
+
+// Close releases the backend's cached native resources.
+func (c *Controller) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.scene = nil
+	c.target = nil
+
+	if closer, ok := c.backend.(backendCloser); ok {
+		return closer.Close()
+	}
+
+	return nil
+}
+
 // New builds a Controller from opts.
 func New(opts Options) (*Controller, error) {
 	backend := opts.Backend

@@ -87,7 +87,8 @@ go-agent-sdk/
 │       ├── utils/   record and shared helpers
 │       └── protocols/utils/ protocol shared utilities
 └── cmd/            standalone commands
-    └── agentd/     multi-transport server and its packages
+    ├── agentd/     multi-transport server and its packages
+    └── computer-mcp/ HTTP-first MCP server for the computer tools
 ```
 
 - **Visibility rule (enforced):** no exported `pkg/...` symbol may reference an
@@ -137,6 +138,10 @@ go-agent-sdk/
   (HTTP/SSE and/or A2A, one client per configured server) with shared packages
   `cmd/agentd/config` (DTOs + validation), `client` (assembly), `media`,
   `storage`, `modelinfo`, `sandbox`, `sandboxmode`, `sandboxpolicy`.
+- `cmd/computer-mcp` is the HTTP-first MCP Streamable HTTP server exposing the
+  full `pkg/computer` tool catalog to non-Go hosts. It keeps one Controller per
+  opencode session, serializes desktop actions, isolates scene refs per session,
+  and shares the route graph across sessions when `--graph` is configured.
 - Dependency injection is constructor-based; there is no DI container.
 
 ## Same-package symbol naming

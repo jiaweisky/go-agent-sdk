@@ -64,18 +64,23 @@ func Record(backend Backend, path string) (*Recorder, error) {
 	return &Recorder{backend: backend, enc: json.NewEncoder(file), file: file}, nil
 }
 
-// Close releases the cassette file and reports the first write error.
+// Close releases the cassette file, the wrapped backend, and reports the first error.
 func (r *Recorder) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	err := r.file.Close()
 	if r.err != nil {
-		r.file.Close()
-
-		return r.err
+		err = r.err
 	}
 
-	return r.file.Close()
+	if closer, ok := r.backend.(backendCloser); ok {
+		if closeErr := closer.Close(); err == nil {
+			err = closeErr
+		}
+	}
+
+	return err
 }
 
 func (r *Recorder) write(frame Frame) {

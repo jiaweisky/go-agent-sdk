@@ -1330,6 +1330,18 @@ func (b *axBackend) resetLocked() {
 	}
 }
 
+func (b *axBackend) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.resetLocked()
+	b.pid = 0
+	b.windowID = 0
+	b.windowIDPID = 0
+
+	return nil
+}
+
 func axPerform(h C.uintptr_t, action string) int {
 	name := C.CString(action)
 	defer C.free(unsafe.Pointer(name))
