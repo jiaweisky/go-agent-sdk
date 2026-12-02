@@ -20,6 +20,12 @@ iterators, so it embeds cleanly in a CLI, a service, or a test.
   overflow recovery, steer/queue input, and per-agent tool allowlists.
 - **Built-in tools** — `read`, `write`, `edit`, `apply_patch`, `bash`, `glob`,
   `grep`, `webfetch`, `question`, `skill`, `todowrite`, plus `task`.
+- **Desktop control** — optional `pkg/computer` tools for observing and driving
+  macOS/Windows GUI apps: clicks (left/right/middle), context menus, keyboard,
+  drag/scroll, screenshots, OCR, app profiles, routes, and slider/icon captcha
+  solving. The chat and agentd integrations are opt-in and default to no
+  registered tools; when using `pkg/computer` directly, an empty `Allow` permits
+  every app.
 - **Permissions** — rule-based allow/deny/ask with per-session and per-agent rules,
   including derived rules for subagent sessions.
 - **Subagents** — nested `task` delegation into independent child sessions.
@@ -184,6 +190,116 @@ session, _ := client.CreateSession(ctx, &agent.SessionConfig{
 The input struct's JSON Schema is derived from its fields and `jsonschema` tags,
 and is validated before the handler runs.
 
+## Desktop control (`pkg/computer`)
+
+`pkg/computer` is an optional GUI-automation layer. It implements a `Backend`
+for macOS (Accessibility + screen capture) and Windows (UI Automation + Win32
+input); the Linux AT-SPI backend is still a skeleton, so configured tools are
+skipped with a warning on Linux, including headless servers.
+
+The controller exposes 21 tools across three groups:
+
+| Group | Tools |
+|---|---|
+| Inspect | `computer_observe`, `computer_find`, `computer_element_at`, `computer_screenshot`, `computer_ocr`, `computer_wait_for`, `computer_routes`, `computer_profile` |
+| Act | `computer_activate`, `computer_launch`, `computer_act`, `computer_click_at`, `computer_context_menu`, `computer_drag_at`, `computer_scroll_at`, `computer_key`, `computer_type`, `computer_run_route`, `computer_repair` |
+| Captcha | `computer_slider_solve`, `computer_pick_icons` |
+
+`computer_click_at` accepts `button: "left"` (default), `"right"`, or `"middle"`.
+`computer_act` supports `action: "showMenu"`, and `computer_context_menu` opens
+a context menu by element ref or point and returns the AX menu items. The captcha
+solvers auto-detect the puzzle layout: `computer_slider_solve` accepts optional
+`dialog`/`piece`/`gap`/`track` overrides, while `computer_pick_icons` accepts
+optional `dialog`/`icons`/`image`/`confirm` overrides when detection fails.
+
+Embed it directly:
+
+```go
+controller, err := computer.New(computer.Options{
+	Allow: []string{"Safari"}, // restrict the apps the controller may touch
+})
+if err != nil {
+	return err
+}
+
+client, err := agent.NewClient(&agent.ClientOptions{
+	// ... Root, Model, Protocol, Credentials ...
+	Plugins: []agent.PluginConfig{
+		computer.PluginWithOptions("computer", controller, computer.PluginOptions{
+			Instructions: true, // append computer guidance to agent prompts
+		}),
+	},
+})
+```
+
+Reads and actions use separate permission actions: `computer_read` covers
+`computer_observe`, `computer_find`, `computer_element_at`, `computer_screenshot`,
+`computer_ocr`, `computer_wait_for`, `computer_routes`, and `computer_profile`;
+`computer_act` covers `computer_activate`, `computer_launch`, `computer_act`,
+`computer_click_at`, `computer_context_menu`, `computer_drag_at`,
+`computer_scroll_at`, `computer_key`, `computer_type`, `computer_run_route`,
+`computer_repair`, `computer_slider_solve`, and `computer_pick_icons`. Hosts
+should add allow/ask/deny rules for both. The controller also accepts optional
+`ScreenshotDir`, `Graph`, `Profiles`, and `Vision` (OCR) options and enforces the
+`Allow` app list: an empty list allows every app, so pass an explicit list unless
+that is intended.
+
+`computer_ocr` needs the platform helper: `make visionocr` builds the macOS
+Vision helper, and `nmake visionocr` builds the Windows Media OCR helper. Without
+it OCR is unavailable; the rest of the tools still work.
+
+### Chat example
+
+Computer tools are **off by default**. Enable them explicitly:
+
+```sh
+make chat-computer
+# or restrict the App list:
+make chat-computer COMPUTER_FLAGS='--computer --computer-allow "Safari"'
+# Windows:
+nmake chat-computer
+```
+
+Or run directly:
+
+```sh
+go run ./examples/chat --computer --computer-allow "Safari,WeCom"
+go run ./examples/chat --computer --computer-allow-all   # explicit broad access
+```
+
+`--yolo` is independent and only controls permission prompts. On Linux without
+`DISPLAY`/`WAYLAND_DISPLAY`, or while the AT-SPI backend is unavailable, chat
+prints a warning and continues without computer tools.
+
+### agentd
+
+Computer tools are also enabled per server and are off by default:
+
+```yaml
+servers:
+  - name: desktop
+    # ... listen, root, workingDirectory, agents, models ...
+    computer:
+      enabled: true
+      allow: ["Safari"]          # required unless allowAll: true
+      allowAll: false
+      permission: deny           # deny (default) | ask | allow
+      # make/nmake visionocr writes bin/visionocr in the repo root. Use an
+      # absolute path, or a path relative to workingDirectory.
+      vision: "/path/to/go-agent-sdk/bin/visionocr"
+      profiles: ["{WorkingDirectory}/.config/computer"]
+      graph: "{Root}/computer-graph.json"
+      screenshotDir: "{Root}/screenshots"
+      instructions: true
+```
+
+The same client powers HTTP/SSE and A2A sessions, so both transports can use the
+tools. `permission` applies to both `computer_read` and `computer_act`; the
+default `deny` means enabling the block does not grant desktop access until the
+operator explicitly widens it. The process must run in a logged-in macOS GUI
+session with Accessibility and Screen Recording permission. Linux configured
+blocks are skipped with a warning (headless or while AT-SPI is a skeleton).
+
 ## Media
 
 Pass attachments in `MessageOptions.Files` (base64 payloads or data URLs). Each
@@ -232,6 +348,7 @@ go-agent-sdk/
 │   ├── mcp/        MCP client and tool adapter
 │   ├── a2a/        A2A protocol: client, a2ago (a2a-go adapter), server
 │   ├── server/     language-agnostic HTTP/SSE API
+│   ├── computer/   optional desktop control: Scene, backends, tools, routes
 │   ├── session/    public session-store interfaces (e.g. TurnStore)
 │   └── jsonschema/ typed JSON Schema AST for tool schemas
 ├── internal/     engine internals (not importable outside this module)
@@ -255,7 +372,7 @@ Runnable examples live under `examples/` — see [examples/README.md](examples/R
 | Example | What it shows |
 |---|---|
 | `examples/tool` | A custom tool plus a permission handler |
-| `examples/chat` | Interactive multi-turn chat, media attachments, MCP, A2A, skills, subagents |
+| `examples/chat` | Interactive multi-turn chat, media attachments, MCP, A2A, skills, subagents, optional desktop tools |
 | `examples/a2a-embedded` | The SDK's A2A library API in-process: multi-turn + HITL with a stub model |
 | `examples/agentd-client` | A client for `cmd/agentd` over both HTTP/SSE and A2A |
 | `examples/adka2a` | A Google ADK agent over A2A for cross-implementation interop |
