@@ -162,7 +162,7 @@ func TestMCPListsAndCallsTools(t *testing.T) {
 }
 
 func TestCatalogListsEveryComputerTool(t *testing.T) {
-	manager, err := session.NewManager(config.Config{AllowAll: true})
+	manager, err := session.NewManager(config.Config{Computer: config.ComputerConfig{AllowAll: true}})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

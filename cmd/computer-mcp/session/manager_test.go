@@ -12,7 +12,7 @@ import (
 )
 
 func TestDefinitionsIncludesAllComputerTools(t *testing.T) {
-	manager, err := NewManager(config.Config{AllowAll: true})
+	manager, err := NewManager(config.Config{Computer: config.ComputerConfig{AllowAll: true}})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -56,7 +56,7 @@ func TestManagerRequiresAppPolicy(t *testing.T) {
 
 func TestManagerCreatesGraphDirectory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "routes.json")
-	manager, err := NewManager(config.Config{AllowAll: true, Graph: path})
+	manager, err := NewManager(config.Config{Computer: config.ComputerConfig{AllowAll: true, Graph: path}})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestManagerCreatesGraphDirectory(t *testing.T) {
 func TestExpireLocked(t *testing.T) {
 	now := time.Now()
 	manager := &Manager{
-		cfg: config.Config{SessionTTL: time.Minute},
+		cfg: config.Config{Server: config.ServerConfig{SessionTTL: config.Duration(time.Minute)}},
 		sessions: map[string]*entry{
 			"old": {lastUsed: now.Add(-2 * time.Minute)},
 			"new": {lastUsed: now},

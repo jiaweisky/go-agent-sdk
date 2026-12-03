@@ -173,7 +173,7 @@ func classify(err error) (string, string) {
 	case errors.Is(err, computer.ErrNoGUI):
 		return "no_gui", "Run the MCP server inside an interactive desktop session."
 	case errors.Is(err, computer.ErrNoVision):
-		return "ocr_unavailable", "Configure --ocr-helper or install the platform OCR helper."
+		return "ocr_unavailable", "Configure computer.ocrHelper or install the platform OCR helper."
 	case errors.Is(err, computer.ErrAppNotAllowed):
 		return "app_not_allowed", "Add the app to --allow or use --allow-all."
 	case errors.Is(err, computer.ErrAppNotFound):

@@ -40,7 +40,7 @@ type entry struct {
 
 // NewManager builds the shared Controller options without touching the desktop.
 func NewManager(cfg config.Config) (*Manager, error) {
-	maxSessions := cfg.MaxSessions
+	maxSessions := cfg.Server.MaxSessions
 	if maxSessions <= 0 {
 		maxSessions = 64
 	}
@@ -52,29 +52,29 @@ func NewManager(cfg config.Config) (*Manager, error) {
 		maxSessions: maxSessions,
 	}
 
-	if len(cfg.Profiles) > 0 {
-		profiles, err := computer.LoadProfiles(cfg.Profiles...)
+	if len(cfg.Computer.Profiles) > 0 {
+		profiles, err := computer.LoadProfiles(cfg.Computer.Profiles...)
 		if err != nil {
 			return nil, fmt.Errorf("load profiles: %w", err)
 		}
 		manager.base.Profiles = profiles
 	}
 
-	if cfg.Graph != "" {
-		if dir := filepath.Dir(cfg.Graph); dir != "" && dir != "." {
+	if cfg.Computer.Graph != "" {
+		if dir := filepath.Dir(cfg.Computer.Graph); dir != "" && dir != "." {
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return nil, fmt.Errorf("create graph directory: %w", err)
 			}
 		}
 
-		graph, err := computer.OpenGraph(cfg.Graph)
+		graph, err := computer.OpenGraph(cfg.Computer.Graph)
 		if err != nil {
 			return nil, fmt.Errorf("open graph: %w", err)
 		}
 		manager.base.Graph = graph
 	}
 
-	helper := detectOCRHelper(cfg.OCRHelper)
+	helper := detectOCRHelper(cfg.Computer.OCRHelper)
 	if helper != "" {
 		info, err := os.Stat(helper)
 		if err != nil {
@@ -95,13 +95,13 @@ func NewManager(cfg config.Config) (*Manager, error) {
 		manager.base.Vision = provider
 	}
 
-	manager.cfg.Allow = cleanAllow(cfg.Allow)
-	if !cfg.AllowAll {
-		manager.base.Allow = append([]string(nil), manager.cfg.Allow...)
+	manager.cfg.Computer.Allow = cleanAllow(cfg.Computer.Allow)
+	if !cfg.Computer.AllowAll {
+		manager.base.Allow = append([]string(nil), manager.cfg.Computer.Allow...)
 	}
-	manager.base.ScreenshotDir = cfg.ScreenshotDir
-	manager.base.MaxNodes = cfg.MaxNodes
-	manager.base.MaxScan = cfg.MaxScan
+	manager.base.ScreenshotDir = cfg.Computer.ScreenshotDir
+	manager.base.MaxNodes = cfg.Computer.MaxNodes
+	manager.base.MaxScan = cfg.Computer.MaxScan
 	manager.startReaper()
 
 	return manager, nil
@@ -142,7 +142,7 @@ func (m *Manager) Status(_ context.Context, sessionID string) any {
 	}
 
 	routes := "disabled"
-	if m.cfg.Graph != "" {
+	if m.cfg.Computer.Graph != "" {
 		routes = "shared"
 	}
 
@@ -154,9 +154,9 @@ func (m *Manager) Status(_ context.Context, sessionID string) any {
 		"arch":     runtime.GOARCH,
 		"tools":    names,
 		"sessions": len(m.sessions),
-		"allow":    m.cfg.Allow,
-		"allowAll": m.cfg.AllowAll,
-		"policy":   m.cfg.PolicyEnabled(),
+		"allow":    m.cfg.Computer.Allow,
+		"allowAll": m.cfg.Computer.AllowAll,
+		"policy":   m.cfg.Computer.PolicyEnabled(),
 		"ocr":      m.vision != nil,
 		"routes":   routes,
 	}
@@ -194,7 +194,7 @@ func (m *Manager) Close() {
 }
 
 func (m *Manager) policyError() error {
-	if m.cfg.PolicyEnabled() {
+	if m.cfg.Computer.PolicyEnabled() {
 		return nil
 	}
 
@@ -202,11 +202,11 @@ func (m *Manager) policyError() error {
 }
 
 func (m *Manager) startReaper() {
-	if m.cfg.SessionTTL <= 0 {
+	if m.cfg.Server.SessionTTL.Value() <= 0 {
 		return
 	}
 
-	interval := m.cfg.SessionTTL / 2
+	interval := m.cfg.Server.SessionTTL.Value() / 2
 	if interval < 5*time.Second {
 		interval = 5 * time.Second
 	}
@@ -284,13 +284,13 @@ func (m *Manager) session(id string) *entry {
 }
 
 func (m *Manager) expireLocked(now time.Time) []*entry {
-	if m.cfg.SessionTTL <= 0 {
+	if m.cfg.Server.SessionTTL.Value() <= 0 {
 		return nil
 	}
 
 	var expired []*entry
 	for id, session := range m.sessions {
-		if now.Sub(session.lastUsed) > m.cfg.SessionTTL {
+		if now.Sub(session.lastUsed) > m.cfg.Server.SessionTTL.Value() {
 			expired = append(expired, session)
 			delete(m.sessions, id)
 		}
