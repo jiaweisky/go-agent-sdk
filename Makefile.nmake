@@ -185,6 +185,7 @@ release: FORCE
 	@for /f "usebackq delims=" %v in (`$(VERSIONSTAMP) version`) do @mkdir "$(DIST)\go-agent-sdk-%v"
 	@for /f "usebackq delims=" %v in (`$(VERSIONSTAMP) version`) do @$(GO) build -trimpath -ldflags "-s -w -X main.version=%v" -o "$(DIST)\go-agent-sdk-%v\agentd$(EXE)" .\cmd\agentd
 	@for /f "usebackq delims=" %v in (`$(VERSIONSTAMP) version`) do @$(GO) build -trimpath -ldflags "-s -w -X main.version=%v" -o "$(DIST)\go-agent-sdk-%v\computer-mcp$(EXE)" .\cmd\computer-mcp
+	@for /f "usebackq delims=" %v in (`$(VERSIONSTAMP) version`) do @$(GO) build -trimpath -ldflags "-s -w" -o "$(DIST)\go-agent-sdk-%v\visionocr$(EXE)" .\cmd\visionocrwin
 	@for /f "usebackq delims=" %v in (`$(VERSIONSTAMP) version`) do @tar -czf "$(DIST)\go-agent-sdk-%v.tar.gz" -C "$(DIST)" "go-agent-sdk-%v"
 	@for /f "usebackq delims=" %v in (`$(VERSIONSTAMP) version`) do @$(POWERSHELL) scripts\release-dist.ps1 rmtree "$(DIST)\go-agent-sdk-%v"
 	@$(POWERSHELL) scripts\release-dist.ps1 sha256sums "$(DIST)"

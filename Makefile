@@ -170,8 +170,8 @@ check-boundary:
 golangci:
 	$(GOLANGCI_LINT) run ./...
 
-# Build the commands for the current platform and package a release archive
-# into $(DIST)/: a tar.gz plus a sha256 checksum file, named
+# Build the commands and host OCR helper for the current platform and package a
+# release archive into $(DIST)/: a tar.gz plus a sha256 checksum file, named
 # go-agent-sdk-$(VERSION). Fails unless HEAD is exactly tagged and clean, so a
 # release archive can never carry a dev version stamp.
 release:
@@ -191,6 +191,15 @@ release:
 		$(GO) build -trimpath -ldflags "-s -w $(VERSION_FLAG)" \
 			-o "$(DIST)/go-agent-sdk-$(VERSION)/$$cmd$(EXE)" ./cmd/$$cmd || exit 1; \
 	done
+	@case "$(GOOS)" in \
+		windows) $(GO) build -trimpath -ldflags "-s -w" \
+			-o "$(DIST)/go-agent-sdk-$(VERSION)/visionocr$(EXE)" ./cmd/visionocrwin ;; \
+		linux) $(GO) build -trimpath -ldflags "-s -w" \
+			-o "$(DIST)/go-agent-sdk-$(VERSION)/visionocr$(EXE)" ./cmd/visionocrlinux ;; \
+		darwin) swiftc -O -o "$(DIST)/go-agent-sdk-$(VERSION)/visionocr" \
+			cmd/visionocr/main.swift -framework Vision -framework AppKit ;; \
+		*) echo "release: unsupported GOOS $(GOOS) for OCR helper" >&2; exit 1 ;; \
+	esac
 	tar -czf "$(DIST)/go-agent-sdk-$(VERSION).tar.gz" -C "$(DIST)" "go-agent-sdk-$(VERSION)"
 	rm -rf "$(DIST)/go-agent-sdk-$(VERSION)"
 	cd "$(DIST)" && sha256sum * > sha256sums.txt
