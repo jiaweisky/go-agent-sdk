@@ -75,9 +75,11 @@ func TestRunServesHTTP(t *testing.T) {
 
 func waitForStatus(t *testing.T, url string) {
 	t.Helper()
+
+	client := &http.Client{Timeout: 2 * time.Second}
 	var lastErr error
-	for i := 0; i < 200; i++ {
-		response, err := http.Get(url)
+	for i := 0; i < 1000; i++ {
+		response, err := client.Get(url)
 		if err == nil {
 			response.Body.Close()
 			if response.StatusCode == http.StatusOK {

@@ -341,6 +341,8 @@ $track.Add_MouseUp({
     $script:dragging = $false
     $sender.Capture = $false
 
+    Record ("slider-up:{0}:{1}:{2}" -f [int]$script:pieceX, [int]$script:gapX, [int]$script:thumbX)
+
     if ([Math]::Abs($script:pieceX - $script:gapX) -le 12) {
         $slider.Hide()
         return

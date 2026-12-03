@@ -442,7 +442,7 @@ func TestWindowsSliderCaptchaE2E(t *testing.T) {
 		t.Skip("set COMPUTER_E2E=1 to run the Windows desktop integration test")
 	}
 
-	startWindowsFixture(t, "-Captcha")
+	state := startWindowsFixture(t, "-Captcha")
 	controller := newWindowsFixtureController(t, nil)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -494,7 +494,8 @@ func TestWindowsSliderCaptchaE2E(t *testing.T) {
 	}
 
 	if !result.Dragged || result.Status != CaptchaSolved {
-		t.Fatalf("auto slider result = %+v", result)
+		data, _ := os.ReadFile(state)
+		t.Fatalf("auto slider result = %+v state=%s", result, data)
 	}
 }
 
@@ -503,7 +504,7 @@ func TestWindowsSliderOverrideE2E(t *testing.T) {
 		t.Skip("set COMPUTER_E2E=1 to run the Windows desktop integration test")
 	}
 
-	startWindowsFixture(t, "-Captcha")
+	state := startWindowsFixture(t, "-Captcha")
 	controller := newWindowsFixtureController(t, nil)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -544,7 +545,8 @@ func TestWindowsSliderOverrideE2E(t *testing.T) {
 	}
 
 	if !result.Dragged || result.Status != CaptchaSolved {
-		t.Fatalf("override result = %+v", result)
+		data, _ := os.ReadFile(state)
+		t.Fatalf("override result = %+v state=%s", result, data)
 	}
 }
 

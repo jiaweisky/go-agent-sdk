@@ -376,6 +376,10 @@ type windowActivator interface {
 	activateWindow(ctx context.Context, window *Window) error
 }
 
+type windowVisibility interface {
+	windowVisible(ctx context.Context, window *Window) (bool, error)
+}
+
 type windowSynthesizer interface {
 	synthesizeWindow(ctx context.Context, window *Window, event SyntheticEvent) error
 }

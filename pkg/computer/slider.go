@@ -258,7 +258,11 @@ func (c *Controller) sliderResult(shot ScreenshotResult, img *rgbImage, bounds i
 		return nil, &DetectionError{Stage: stage, Region: photoRegion, Detail: detail, Hint: hint}
 	}
 
-	pieceRange := float64(bounds.W() - piece.W())
+	pieceWidth := piece.W()
+	if gap.W() > pieceWidth {
+		pieceWidth = gap.W()
+	}
+	pieceRange := float64(bounds.W() - pieceWidth)
 	thumbTravel := float64((trackEnd - trackStart + 1) - thumb.W())
 	if pieceRange <= 0 || thumbTravel <= 0 {
 		photoRegion := Rect{

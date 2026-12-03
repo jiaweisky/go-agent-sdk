@@ -78,6 +78,10 @@ func (c *Controller) captchaStatus(ctx context.Context) (string, string) {
 	var lastErr error
 
 	for attempt := 0; attempt < 10; attempt++ {
+		if visible, checked := c.captchaWindowVisible(ctx); checked && !visible {
+			return CaptchaSolved, "captcha window closed"
+		}
+
 		var (
 			texts []string
 			err   error
@@ -112,6 +116,24 @@ func (c *Controller) captchaStatus(ctx context.Context) (string, string) {
 	}
 
 	return CaptchaFailed, "captcha still visible"
+}
+
+func (c *Controller) captchaWindowVisible(ctx context.Context) (bool, bool) {
+	if c.target == nil || c.target.handle == 0 {
+		return false, false
+	}
+
+	visibility, ok := c.backend.(windowVisibility)
+	if !ok {
+		return false, false
+	}
+
+	visible, err := visibility.windowVisible(ctx, c.target)
+	if err != nil {
+		return false, false
+	}
+
+	return visible, true
 }
 
 // classifyCaptcha inspects one screen snapshot. decided is false while the

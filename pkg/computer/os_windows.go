@@ -1289,6 +1289,31 @@ func (b *windowsBackend) Close() error {
 	})
 }
 
+func (b *windowsBackend) windowVisible(ctx context.Context, window *Window) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if window == nil {
+		return false, nil
+	}
+
+	var visible bool
+
+	err := winComRun(func() error {
+		hwnd := window.handle
+		if hwnd == 0 {
+			hwnd = b.hwnd
+		}
+		if hwnd != 0 {
+			visible = winCall(procIsWindowVisible, hwnd) != 0
+		}
+
+		return nil
+	})
+
+	return visible, err
+}
+
 func (b *windowsBackend) Perform(ctx context.Context, ref, action string, args map[string]any) error {
 	if err := ctx.Err(); err != nil {
 		return err

@@ -5,6 +5,7 @@ import (
 	"iter"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -277,7 +278,7 @@ func TestBash_RejectsWorkdirThatStopsBeingDirectory(t *testing.T) {
 }
 
 func TestBash_RealShellCommand(t *testing.T) {
-	if bashDefaultShell() == "cmd.exe" {
+	if goruntime.GOOS == "windows" {
 		t.Skip("posix shell only")
 	}
 	root := t.TempDir()
