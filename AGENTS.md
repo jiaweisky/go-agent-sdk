@@ -8,6 +8,8 @@
 
 - **`docs/DESIGN.md`** — architecture design, detailed module design, MVP scope, SDK public API (**project scope and public API are governed by this document**)
 - **`docs/DESIGN-AGENTD.md`** — the multi-transport `agentd` command design
+- **`docs/DESIGN-COMPUTER-POLICY.md`** — computer permissions, risk confirmation, and host `needs_user` interaction
+- **`docs/DESIGN-COMPUTER-RUNTIME.md`** — Mika-informed computer runtime: action gateway, batches, screen/route memory, scheduling
 - **`docs/DESIGN-A2A.md`** — A2A protocol support
 - **`docs/DESIGN-HTTP.md`** — HTTP/SSE server API
 - **`docs/DESIGN-MEDIA.md`** — media delivery and hosting
@@ -89,6 +91,7 @@ go-agent-sdk/
 └── cmd/            standalone commands
     ├── agentd/     multi-transport server and its packages
     ├── computer-mcp/ HTTP-first MCP server for the computer tools
+    ├── computerctl/ operator CLI for running/installed app discovery
     ├── visionocr/      macOS Vision OCR helper
     ├── visionocrwin/   Windows Media OCR helper
     └── visionocrlinux/ Tesseract OCR helper
@@ -159,6 +162,9 @@ go-agent-sdk/
   full `pkg/computer` tool catalog to non-Go hosts. It keeps one Controller per
   opencode session, serializes desktop actions, isolates scene refs per session,
   and shares the route graph across sessions when `--graph` is configured.
+- `cmd/computerctl` is the operator CLI for app discovery (`computerctl apps`).
+  It lists installed and running apps and resolves a query to app identity; it is
+  not exposed as an MCP tool.
 - Dependency injection is constructor-based; there is no DI container.
 
 ## Same-package symbol naming

@@ -54,11 +54,11 @@ endif
 
 EXAMPLES := chat tool notesmcp weathermcp a2a-embedded agentd-client
 BINARIES := $(addprefix $(BIN)/,$(addsuffix $(EXE),$(EXAMPLES)))
-CMDS := agentd computer-mcp
+CMDS := agentd computer-mcp computerctl
 CMD_BINARIES := $(addprefix $(BIN)/,$(addsuffix $(EXE),$(CMDS)))
 GO_SOURCES := $(shell find . -name '*.go' -not -path './bin/*')
 
-.PHONY: all examples cmds chat chat-computer computer-mcp fixture visionocr a2a-embedded agentd fmt fmt-check vet test lint golangci check-boundary release clean version FORCE
+.PHONY: all examples cmds chat chat-computer computer-mcp computerctl fixture visionocr a2a-embedded agentd fmt fmt-check vet test lint golangci check-boundary release clean version FORCE
 
 all: examples cmds
 
@@ -78,6 +78,10 @@ $(BIN)/computer-mcp$(EXE): FORCE $(GO_SOURCES) go.mod go.sum
 	@mkdir -p $(BIN)
 	$(GO) build -ldflags "$(VERSION_FLAG)" -o $@ ./cmd/computer-mcp
 
+$(BIN)/computerctl$(EXE): FORCE $(GO_SOURCES) go.mod go.sum
+	@mkdir -p $(BIN)
+	$(GO) build -ldflags "$(VERSION_FLAG)" -o $@ ./cmd/computerctl
+
 # Always out of date: used to re-evaluate the stamped version.
 FORCE:
 
@@ -89,6 +93,8 @@ agentd: $(BIN)/agentd$(EXE)
 	$(BIN)/agentd$(EXE) --config $(CONFIG)
 
 computer-mcp: $(BIN)/computer-mcp$(EXE)
+
+computerctl: $(BIN)/computerctl$(EXE)
 
 $(BIN)/%$(EXE): $(GO_SOURCES) go.mod go.sum
 	@mkdir -p $(BIN)
