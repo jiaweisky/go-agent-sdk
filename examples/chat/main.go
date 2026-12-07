@@ -391,7 +391,7 @@ func writeBanner(console *console, yolo bool) {
 	if yolo {
 		console.write(yellow + "warning: --yolo skips all permission prompts" + reset + "\n")
 	}
-	console.write("Chat with go-agent-sdk (Ctrl+C to exit; Esc interrupts; type during a turn to steer it)\n")
+	console.write("Chat with go-agent-sdk (Ctrl+D or /exit to exit; Esc interrupts; type during a turn to steer it)\n")
 	console.write(
 		dim + "SessionHooks: lifecycle logged as [hook]; \"?<text>\" asks for a concise answer; rm -rf is denied" + reset + "\n", //nolint:lll // UI banner
 	)
@@ -425,8 +425,9 @@ func chatLoop(ctx context.Context, console *console, renderer *chat) error {
 }
 
 // runTurn sends one prompt and watches for an interrupt while it runs. Esc
-// (pressed twice) aborts the turn and keeps the chat alive; Ctrl+C aborts and
-// exits. It returns whether the chat should exit.
+// (pressed twice) aborts the turn and keeps the chat alive. Ctrl+C is left to
+// the terminal for copy. Ctrl+D exits at the prompt. It returns whether the
+// chat should exit.
 func runTurn(ctx context.Context, console *console, renderer *chat, input string) bool {
 	renderer.beginTurn()
 	renderer.captureTurnStart()
@@ -439,7 +440,7 @@ func runTurn(ctx context.Context, console *console, renderer *chat, input string
 	}()
 	// While the turn runs, the bottom status line animates a spinner and prompts
 	// for the second Esc after the first.
-	// Typing during the turn steers it (Enter sends); Esc/Ctrl+C interrupt.
+	// Typing during the turn steers it (Enter sends); Esc interrupts.
 	action := console.watchInterrupt(
 		turnDone,
 		renderer.session.Abort,
@@ -461,7 +462,7 @@ func runTurn(ctx context.Context, console *console, renderer *chat, input string
 	console.clearFocusWindow()
 
 	console.write("\n")
-	return action == interruptExit
+	return false
 }
 
 // handleCommand runs a slash command from the prompt, and reports whether the

@@ -10,7 +10,7 @@ import (
 // sequence (arrow keys, delete) arrives as one write, well within this window.
 const escapeWait = 30 * time.Millisecond
 
-// turnWatcher interprets input while a turn runs: Esc/Ctrl+C interrupt, typed
+// turnWatcher interprets input while a turn runs: Esc interrupts, typed
 // text becomes a steering draft, and Enter submits it.
 type turnWatcher struct {
 	console    *console
@@ -42,9 +42,6 @@ func (w *turnWatcher) next() (rune, bool) {
 // handle applies one key, reporting the interrupt it caused (if any).
 func (w *turnWatcher) handle(r rune) (interruptAction, bool) {
 	switch {
-	case r == keyCtrlC:
-		w.abort()
-		return interruptExit, true
 	case r == keyEsc:
 		return w.escape()
 	case r == keyEnter || r == keyLF:

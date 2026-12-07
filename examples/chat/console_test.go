@@ -158,20 +158,28 @@ func TestWatchInterruptSingleEscArms(t *testing.T) {
 	}
 }
 
-// TestWatchInterruptCtrlCExits guards that Ctrl+C aborts and asks to exit.
-func TestWatchInterruptCtrlCExits(t *testing.T) {
+// TestWatchInterruptCtrlCDoesNotAbort guards that Ctrl+C is left for terminal copy.
+func TestWatchInterruptCtrlCDoesNotAbort(t *testing.T) {
 	keys := make(chan rune, 1)
 	c := &console{keys: keys}
 	done := make(chan struct{})
 	aborted := make(chan struct{})
 
-	go func() { keys <- keyCtrlC }()
+	go func() {
+		keys <- keyCtrlC
+		close(done)
+	}()
 
 	action := c.watchInterrupt(done, func() { close(aborted) }, nil, nil, nil)
-	if action != interruptExit {
-		t.Fatalf("action = %v, want interruptExit", action)
+	if action != interruptNone {
+		t.Fatalf("action = %v, want interruptNone", action)
 	}
-	<-aborted
+
+	select {
+	case <-aborted:
+		t.Fatal("Ctrl+C aborted the turn")
+	default:
+	}
 }
 
 // TestWatchInterruptSteersTypedInput guards that text typed during a turn is

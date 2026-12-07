@@ -86,8 +86,7 @@ func (e *editor) applyKey(state *lineState, r rune) (bool, error) {
 		fmt.Fprint(e.out, "\r\n")
 		return true, nil
 	case keyCtrlC:
-		fmt.Fprint(e.out, "\r\n")
-		return false, io.EOF
+		return false, nil
 	case keyCtrlD:
 		if len(state.runes) == 0 {
 			fmt.Fprint(e.out, "\r\n")
@@ -115,7 +114,7 @@ func (e *editor) applyKey(state *lineState, r rune) (bool, error) {
 }
 
 // applyEscape consumes an escape sequence, or a lone Esc, which is ignored;
-// exiting is Ctrl+C or Ctrl+D.
+// exiting is Ctrl+D.
 func (e *editor) applyEscape(state *lineState) error {
 	// A lone Esc has no buffered follow-up rune; a real escape sequence (arrows,
 	// etc.) is sent as one write and shows up shortly after.

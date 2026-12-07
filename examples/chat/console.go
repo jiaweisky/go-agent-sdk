@@ -16,7 +16,7 @@ import (
 // Raw-mode key codes (ASCII control codes) and escape-sequence finals.
 const (
 	keyCtrlA     = 1  // ^A: move to line start
-	keyCtrlC     = 3  // ^C: exit
+	keyCtrlC     = 3  // ^C: reserved for terminal copy; do not consume
 	keyCtrlD     = 4  // ^D: exit on empty line
 	keyCtrlE     = 5  // ^E: move to line end
 	keyCtrlH     = 8  // ^H: backspace
@@ -62,7 +62,7 @@ type console struct {
 	editor *editor
 	reader *bufio.Reader
 	// keys streams raw runes from stdin on a TTY so the turn loop can watch
-	// for Esc/Ctrl+C while a turn is running. Nil on a non-TTY.
+	// for Esc while a turn is running. Nil on a non-TTY.
 	keys chan rune
 	// edit streams the runes typed while a line editor owns stdin (the main
 	// prompt or a permission/question prompt). Non-nil exactly when keys is.
@@ -161,14 +161,12 @@ const (
 	// interruptAbort: Esc was pressed twice; the turn was aborted and the chat
 	// continues.
 	interruptAbort
-	// interruptExit: Ctrl+C; the turn was aborted and the chat should exit.
-	interruptExit
 )
 
 // watchInterrupt waits until done closes or the user interrupts the turn. A
 // first Esc arms the interrupt and calls onArm(true) so the UI can prompt for a
 // second press; a second Esc within interruptWindow aborts the turn and keeps
-// the chat alive. Ctrl+C aborts and asks the caller to exit. Text typed while
+// the chat alive. Ctrl+C is reserved for the terminal copy shortcut. Text typed while
 // the turn runs is buffered and submitted to steer on Enter. onTick (if non-nil)
 // is called about every watchTick with a monotonically increasing frame counter,
 // so callers can animate a spinner.
