@@ -1485,6 +1485,7 @@ type ScreenshotResult struct {
 	PixelWidth  int     `json:"pixelWidth,omitempty"`
 	PixelHeight int     `json:"pixelHeight,omitempty"`
 	Scale       float64 `json:"scale,omitempty"`
+	UserVisible bool    `json:"userVisible,omitempty"`
 }
 
 func diffScenes(before, after *Scene) Diff {

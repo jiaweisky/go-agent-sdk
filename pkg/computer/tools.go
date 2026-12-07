@@ -210,18 +210,41 @@ func (c *Controller) launchTool() agent.Tool {
 }
 
 type ocrInput struct {
-	Limit int `json:"limit,omitempty" jsonschema:"Maximum candidates; defaults to 30."`
+	Limit   int  `json:"limit,omitempty" jsonschema:"Maximum candidates; defaults to 30."`
+	Display bool `json:"display,omitempty" jsonschema:"Show the OCR screenshot to the user; use it for QR codes or other visuals the user must see."`
+}
+
+type ocrOutput struct {
+	Candidates []Candidate       `json:"candidates"`
+	Screenshot *ScreenshotResult `json:"screenshot,omitempty"`
 }
 
 func (c *Controller) ocrTool() agent.Tool {
 	return readTool(define("computer_ocr",
 		"OCR the target window and return text candidates with global points and accessible refs. "+
 			"Use it when the accessibility tree is thin (inputMode vision/hybrid).",
-		func(ctx context.Context, in ocrInput) ([]Candidate, error) {
-			ctx, cancel := bounded(ctx, observeTimeout)
-			defer cancel()
+		func(ctx context.Context, in ocrInput) (ocrOutput, error) {
+			ocrCtx, cancel := bounded(ctx, observeTimeout)
+			candidates, err := c.OCR(ocrCtx, in.Limit)
+			cancel()
+			if err != nil {
+				return ocrOutput{}, err
+			}
 
-			return c.OCR(ctx, in.Limit)
+			out := ocrOutput{Candidates: candidates}
+			if in.Display {
+				shotCtx, cancel := bounded(ctx, screenshotTimeout)
+				shot, err := c.Screenshot(shotCtx)
+				cancel()
+				if err != nil {
+					return ocrOutput{}, err
+				}
+
+				shot.UserVisible = true
+				out.Screenshot = &shot
+			}
+
+			return out, nil
 		}))
 }
 
@@ -943,16 +966,21 @@ func (c *Controller) repairTool() agent.Tool {
 	return tool
 }
 
-type screenshotInput struct{}
+type screenshotInput struct {
+	Display bool `json:"display,omitempty" jsonschema:"Show this screenshot to the user; use it for QR codes or other visuals the user must see."`
+}
 
 func (c *Controller) screenshotTool() agent.Tool {
 	return readTool(define("computer_screenshot",
 		"Capture the target window to a managed PNG. Returns the window frame, pixel size and scale so "+
 			"image pixels map to global points: point = window.x + pixel/scale.",
-		func(ctx context.Context, _ screenshotInput) (ScreenshotResult, error) {
+		func(ctx context.Context, in screenshotInput) (ScreenshotResult, error) {
 			ctx, cancel := bounded(ctx, screenshotTimeout)
 			defer cancel()
 
-			return c.Screenshot(ctx)
+			result, err := c.Screenshot(ctx)
+			result.UserVisible = in.Display
+
+			return result, err
 		}))
 }

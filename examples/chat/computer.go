@@ -20,7 +20,8 @@ const computerSystemPrompt = `You are a helpful assistant.
 When a task involves controlling a GUI app, prefer the computer_* tools:
 - computer_observe (pass app, or omit app for the frontmost window)
 - computer_activate / computer_launch
-- computer_screenshot / computer_ocr (use OCR when the accessibility tree is thin)
+- computer_screenshot / computer_ocr (use OCR when the accessibility tree is thin); pass display=true
+  when the user must see the screenshot, QR code or visual (otherwise leave it unset)
 - computer_act / computer_click_at (button=right) / computer_context_menu / computer_drag_at /
   computer_scroll_at / computer_key / computer_type
 - computer_slider_solve / computer_pick_icons auto-detect the captcha layout, image, track,

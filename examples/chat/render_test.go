@@ -1,11 +1,18 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jiaweisky/go-agent-sdk/pkg/agent"
+	"github.com/jiaweisky/go-agent-sdk/pkg/computer"
 )
 
 func TestInlineMarkdown(t *testing.T) {
@@ -54,6 +61,122 @@ func TestErrorMessage(t *testing.T) {
 	}
 	if got := errorMessage(nil); got != "failed" {
 		t.Errorf("nil = %q", got)
+	}
+}
+
+func disableSixel(t *testing.T) {
+	t.Helper()
+
+	old := osGetenv
+	osGetenv = func(string) string { return "" }
+	t.Cleanup(func() { osGetenv = old })
+}
+
+func TestRenderSixel(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	out := renderSixel(img)
+	if !strings.HasPrefix(out, "\x1bPq") || !strings.HasSuffix(out, "\x1b\\") {
+		t.Fatalf("sixel output = %q", out)
+	}
+}
+
+func TestWriteToolMediaInlinesSmallImage(t *testing.T) {
+	disableSixel(t)
+
+	path := writeTestPNG(t, 16, 16)
+
+	var out strings.Builder
+	c := newChat(&console{out: &out}, nil, "ses_parent", "")
+	c.writeToolMedia(computer.ScreenshotResult{Path: path, MIME: "image/png", UserVisible: true})
+
+	if !strings.Contains(out.String(), "▀") {
+		t.Fatalf("output = %q", out.String())
+	}
+}
+
+func TestWriteToolMediaSkipsLargeImage(t *testing.T) {
+	disableSixel(t)
+	path := writeTestPNG(t, 2500, 2500)
+
+	var out strings.Builder
+	c := newChat(&console{out: &out}, nil, "ses_parent", "")
+	c.writeToolMedia(computer.ScreenshotResult{Path: path, MIME: "image/png", UserVisible: true})
+
+	if out.Len() != 0 {
+		t.Fatalf("large image should be skipped: %q", out.String())
+	}
+}
+
+func writeTestPNG(t *testing.T, width, height int) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "shot.png")
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			img.Set(x, y, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+		}
+	}
+
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, img); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	return path
+}
+
+func TestToolSuccessContentInlinesImage(t *testing.T) {
+	disableSixel(t)
+	path := writeTestPNG(t, 16, 16)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri := "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
+
+	var out strings.Builder
+	c := newChat(&console{out: &out}, nil, "ses_parent", "")
+	c.handle(agent.ToolSuccess{
+		SessionID: "ses_parent",
+		CallID:    "call_1",
+		Content: []any{map[string]any{
+			"type": "file", "uri": uri, "mime": "image/png", "userVisible": true,
+		}},
+	})
+
+	if !strings.Contains(out.String(), "▀") {
+		t.Fatalf("output = %q", out.String())
+	}
+}
+
+func TestWriteToolMediaSkipsUnmarkedImage(t *testing.T) {
+	disableSixel(t)
+	path := writeTestPNG(t, 16, 16)
+
+	var out strings.Builder
+	c := newChat(&console{out: &out}, nil, "ses_parent", "")
+	c.writeToolMedia(computer.ScreenshotResult{Path: path, MIME: "image/png"})
+
+	if out.Len() != 0 {
+		t.Fatalf("unmarked image should be skipped: %q", out.String())
+	}
+}
+
+func TestWriteToolMediaIgnoresNonImages(t *testing.T) {
+	var out strings.Builder
+	c := newChat(&console{out: &out}, nil, "ses_parent", "")
+	c.writeToolMedia(map[string]any{"path": "x.txt", "mime": "text/plain"})
+
+	if out.Len() != 0 {
+		t.Fatalf("output = %q", out.String())
 	}
 }
 

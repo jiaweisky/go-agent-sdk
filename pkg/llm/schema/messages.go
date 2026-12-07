@@ -17,12 +17,13 @@ func (ToolTextContent) toolContentTag() {}
 
 // ToolFileContent is a tool result's file reference.
 type ToolFileContent struct {
-	Type   string      `json:"type"` // must be "file"
-	URI    string      `json:"uri"`
-	Mime   string      `json:"mime"`
-	Name   *string     `json:"name,omitempty"`
-	Source MediaSource `json:"source,omitempty"`
-	FileID string      `json:"fileId,omitempty"`
+	Type        string      `json:"type"` // must be "file"
+	URI         string      `json:"uri"`
+	Mime        string      `json:"mime"`
+	Name        *string     `json:"name,omitempty"`
+	Source      MediaSource `json:"source,omitempty"`
+	FileID      string      `json:"fileId,omitempty"`
+	UserVisible bool        `json:"userVisible,omitempty"`
 }
 
 func (ToolFileContent) toolContentTag() {}

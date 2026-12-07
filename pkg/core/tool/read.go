@@ -27,9 +27,10 @@ var readSupportedMediaMIMEs = map[string]bool{
 }
 
 type ReadInput struct {
-	Path   string `json:"path"`
-	Offset *int   `json:"offset,omitempty"`
-	Limit  *int   `json:"limit,omitempty"`
+	Path    string `json:"path"`
+	Offset  *int   `json:"offset,omitempty"`
+	Limit   *int   `json:"limit,omitempty"`
+	Display bool   `json:"display,omitempty" jsonschema:"Show this media to the user when reading an image; use it for visuals the user must see."`
 }
 
 var ReadInputSchema = jsonschema.Object(
@@ -42,6 +43,9 @@ var ReadInputSchema = jsonschema.Object(
 		jsonschema.ExclusiveMinimum(0),
 		jsonschema.Maximum(ReadMaxReadLines),
 		jsonschema.Description("The maximum number of directory entries or text lines to read"),
+	)),
+	jsonschema.Optional("display", jsonschema.Boolean(
+		jsonschema.Description("Show read media to the user; use it for images the user must see"),
 	)),
 )
 
@@ -109,7 +113,7 @@ func MakeRead(deps ReadDeps) *Def[ReadInput, any, any] {
 			}
 			return []Content{
 				TextContent{Text: text},
-				FileContent{Data: data, MIME: mime, Name: &name},
+				FileContent{Data: data, MIME: mime, Name: &name, UserVisible: input.Display},
 			}
 		},
 		Execute: func(execCtx context.Context, input ReadInput, ctx Context) (any, error) {

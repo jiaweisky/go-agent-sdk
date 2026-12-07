@@ -22,6 +22,7 @@ type ToolFileContent struct {
 	Name        *string `json:"name,omitempty"`
 	MediaSource string  `json:"mediaSource,omitempty"`
 	FileID      string  `json:"fileId,omitempty"`
+	UserVisible bool    `json:"userVisible,omitempty"`
 }
 
 func (ToolFileContent) ToolContentType() string { return "file" }

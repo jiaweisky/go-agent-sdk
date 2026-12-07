@@ -64,7 +64,8 @@ type chat struct {
 	attachments []schema.PromptFileAttachment
 	// todos caches the parent session's task list, from todo.updated events, so
 	// /todos can show it on demand.
-	todos map[string][]schema.SessionTodoInfo
+	todos     map[string][]schema.SessionTodoInfo
+	mediaSeen map[string]bool
 	// turnStartSnapshot and lastSnapshot are the current turn's snapshot ids,
 	// captured by the chat around the turn. They are not taken from step events
 	// because a failed or interrupted turn emits no final step.ended.
@@ -87,16 +88,17 @@ type chat struct {
 
 func newChat(console *console, client *agent.Client, parent, model string) *chat {
 	return &chat{
-		console: console,
-		client:  client,
-		parent:  parent,
-		model:   model,
-		busy:    map[string]bool{},
-		tasks:   newTaskSet(),
-		calls:   map[string]string{},
-		tools:   map[string]func(){},
-		plugins: newPluginRegistry(nil),
-		todos:   map[string][]schema.SessionTodoInfo{},
+		console:   console,
+		client:    client,
+		parent:    parent,
+		model:     model,
+		busy:      map[string]bool{},
+		tasks:     newTaskSet(),
+		calls:     map[string]string{},
+		tools:     map[string]func(){},
+		plugins:   newPluginRegistry(nil),
+		todos:     map[string][]schema.SessionTodoInfo{},
+		mediaSeen: map[string]bool{},
 	}
 }
 
@@ -200,6 +202,8 @@ func (c *chat) handleParent(event agent.Event) {
 	case agent.ToolSuccess:
 		c.finishTool(e.CallID, "")
 		c.writeToolDiff(e.Structured)
+		c.writeToolMedia(e.Structured)
+		c.writeToolMedia(e.Content)
 	case agent.ToolFailed:
 		c.finishTool(e.CallID, formatToolError(e.Error))
 	case agent.SessionStatus:

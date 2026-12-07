@@ -38,9 +38,10 @@ type TextContent struct {
 func (TextContent) toolContentTag() {}
 
 type FileContent struct {
-	Data string
-	MIME string
-	Name *string
+	Data        string
+	MIME        string
+	Name        *string
+	UserVisible bool
 	// Source is inline (default), url, or file; Data carries the base64
 	// bytes for inline, the http URL for url, or the provider reference for file.
 	Source string
@@ -335,12 +336,13 @@ func ToToolContent(content []Content) []schema.ToolContent {
 				uri = v.Data
 			}
 			result = append(result, schema.ToolFileContent{
-				Type:   "file",
-				URI:    uri,
-				Mime:   v.MIME,
-				Name:   v.Name,
-				Source: schema.MediaSource(v.Source),
-				FileID: v.FileID,
+				Type:        "file",
+				URI:         uri,
+				Mime:        v.MIME,
+				Name:        v.Name,
+				Source:      schema.MediaSource(v.Source),
+				FileID:      v.FileID,
+				UserVisible: v.UserVisible,
 			})
 		}
 	}
