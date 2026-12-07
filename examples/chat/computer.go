@@ -19,7 +19,7 @@ const computerSystemPrompt = `You are a helpful assistant.
 
 When a task involves controlling a GUI app, prefer the computer_* tools:
 - computer_observe (pass app, or omit app for the frontmost window)
-- computer_activate / computer_launch
+- computer_activate / computer_launch; pass keep=true only when the user explicitly wants the app left focused; otherwise focus returns to chat at turn end
 - computer_screenshot / computer_ocr (use OCR when the accessibility tree is thin); pass display=true
   when the user must see the screenshot, QR code or visual (otherwise leave it unset)
 - computer_act / computer_click_at (button=right) / computer_context_menu / computer_drag_at /

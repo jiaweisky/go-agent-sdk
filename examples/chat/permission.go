@@ -13,6 +13,8 @@ import (
 // explaining a rejection.
 func interactivePermission(console *console) agent.PermissionHandlerFunc {
 	return func(request agent.PermissionRequest) (agent.PermissionDecision, error) {
+		console.restoreFocus()
+
 		return askPermission(console, request)
 	}
 }

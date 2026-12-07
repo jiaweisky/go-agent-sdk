@@ -69,8 +69,11 @@ type console struct {
 	edit chan rune
 	// prompting is set while a line editor owns stdin, so incoming runes are
 	// routed to the editor and the status line is not drawn over the prompt.
-	prompting atomic.Bool
-	out       io.Writer
+	prompting   atomic.Bool
+	out         io.Writer
+	focusMu     sync.Mutex
+	focusWindow uintptr
+	focusActive bool
 
 	// status is the live status line drawn at the bottom (e.g. a spinner +
 	// running subagents). statusDrawn tracks whether it is currently on screen;
@@ -230,6 +233,36 @@ func (c *console) watchInterrupt(
 }
 
 // write appends normal output above the status line.
+// setFocusWindow records the window to restore at the end of a turn.
+func (c *console) setFocusWindow(window uintptr) {
+	c.focusMu.Lock()
+	defer c.focusMu.Unlock()
+
+	c.focusWindow = window
+	c.focusActive = true
+}
+
+// restoreFocus returns to the recorded window while a turn is active.
+func (c *console) restoreFocus() {
+	c.focusMu.Lock()
+	window := c.focusWindow
+	active := c.focusActive
+	c.focusMu.Unlock()
+
+	if active {
+		restoreFocusWindow(window)
+	}
+}
+
+// clearFocusWindow stops restoring a window after the turn ends.
+func (c *console) clearFocusWindow() {
+	c.focusMu.Lock()
+	defer c.focusMu.Unlock()
+
+	c.focusActive = false
+	c.focusWindow = 0
+}
+
 func (c *console) write(s string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

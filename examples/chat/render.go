@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,8 +65,10 @@ type chat struct {
 	attachments []schema.PromptFileAttachment
 	// todos caches the parent session's task list, from todo.updated events, so
 	// /todos can show it on demand.
-	todos     map[string][]schema.SessionTodoInfo
-	mediaSeen map[string]bool
+	todos        map[string][]schema.SessionTodoInfo
+	mediaSeen    map[string]bool
+	computerUsed bool
+	keepApp      bool
 	// turnStartSnapshot and lastSnapshot are the current turn's snapshot ids,
 	// captured by the chat around the turn. They are not taken from step events
 	// because a failed or interrupted turn emits no final step.ended.
@@ -113,6 +116,8 @@ func (c *chat) beginTurn() {
 	c.step = 0
 	c.turnStartSnapshot = ""
 	c.lastSnapshot = ""
+	c.computerUsed = false
+	c.keepApp = false
 }
 
 func (c *chat) handle(event agent.Event) {
@@ -195,12 +200,18 @@ func (c *chat) handleParent(event agent.Event) {
 	case agent.ToolProgress:
 		c.handleProgress(e)
 	case agent.ToolCalled:
+		if strings.HasPrefix(e.Name, "computer_") {
+			c.computerUsed = true
+		}
 		c.openCall(e.CallID, e.Name)
 		if e.Name == coretool.SkillName {
 			c.writeSkill(e.Input)
 		}
 	case agent.ToolSuccess:
 		c.finishTool(e.CallID, "")
+		if keepsForeground(e.Structured) {
+			c.keepApp = true
+		}
 		c.writeToolDiff(e.Structured)
 		c.writeToolMedia(e.Structured)
 		c.writeToolMedia(e.Content)
@@ -411,4 +422,21 @@ func (c *chat) currentTool() string {
 // errorMessage extracts a readable message from an error payload.
 func errorMessage(value any) string {
 	return formatChatError(value)
+}
+
+// keepsForeground reports whether a tool result explicitly asked to leave an app foreground.
+func keepsForeground(value any) bool {
+	structured, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+
+	keep, _ := structured["keepForeground"].(bool)
+
+	return keep
+}
+
+// keepAppFocused reports whether the turn intentionally left an app foreground.
+func (c *chat) keepAppFocused() bool {
+	return c.keepApp
 }

@@ -112,13 +112,15 @@ func (c *Controller) observeTool() agent.Tool {
 }
 
 type activateInput struct {
-	App string `json:"app,omitempty" jsonschema:"App to activate; empty activates the last target."`
+	App  string `json:"app,omitempty" jsonschema:"App to activate; empty activates the last target."`
+	Keep bool   `json:"keep,omitempty" jsonschema:"Keep this app foreground after the turn; use only when the user explicitly wants it left open."`
 }
 
 type activateOutput struct {
-	OK  bool   `json:"ok"`
-	App string `json:"app"`
-	PID int    `json:"pid"`
+	OK             bool   `json:"ok"`
+	App            string `json:"app"`
+	PID            int    `json:"pid"`
+	KeepForeground bool   `json:"keepForeground,omitempty"`
 }
 
 func (c *Controller) activateTool() agent.Tool {
@@ -134,7 +136,7 @@ func (c *Controller) activateTool() agent.Tool {
 				return activateOutput{}, err
 			}
 
-			return activateOutput{OK: true, App: window.App, PID: window.PID}, nil
+			return activateOutput{OK: true, App: window.App, PID: window.PID, KeepForeground: in.Keep}, nil
 		})
 	tool.Permission = PermissionAction
 
@@ -180,13 +182,15 @@ func (c *Controller) elementAtTool() agent.Tool {
 }
 
 type launchInput struct {
-	App string `json:"app" jsonschema:"App name to launch."`
+	App  string `json:"app" jsonschema:"App name to launch."`
+	Keep bool   `json:"keep,omitempty" jsonschema:"Keep this app foreground after the turn; use only when the user explicitly wants it left open."`
 }
 
 type launchOutput struct {
-	OK  bool   `json:"ok"`
-	App string `json:"app"`
-	PID int    `json:"pid"`
+	OK             bool   `json:"ok"`
+	App            string `json:"app"`
+	PID            int    `json:"pid"`
+	KeepForeground bool   `json:"keepForeground,omitempty"`
 }
 
 func (c *Controller) launchTool() agent.Tool {
@@ -202,7 +206,7 @@ func (c *Controller) launchTool() agent.Tool {
 				return launchOutput{}, err
 			}
 
-			return launchOutput{OK: true, App: window.App, PID: window.PID}, nil
+			return launchOutput{OK: true, App: window.App, PID: window.PID, KeepForeground: in.Keep}, nil
 		})
 	tool.Permission = PermissionAction
 

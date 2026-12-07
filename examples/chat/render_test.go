@@ -80,6 +80,23 @@ func TestRenderSixel(t *testing.T) {
 	}
 }
 
+func TestKeepAppFocused(t *testing.T) {
+	tests := map[string]bool{
+		"computer_activate":   true,
+		"computer_launch":     true,
+		"computer_screenshot": false,
+		"computer_act":        false,
+	}
+
+	for tool, want := range tests {
+		c := newChat(&console{out: &strings.Builder{}}, nil, "ses_parent", "")
+		c.handle(agent.ToolSuccess{SessionID: "ses_parent", CallID: "call", Structured: map[string]any{"keepForeground": want}})
+		if got := c.keepAppFocused(); got != want {
+			t.Fatalf("%s: keepAppFocused = %v, want %v", tool, got, want)
+		}
+	}
+}
+
 func TestWriteToolMediaInlinesSmallImage(t *testing.T) {
 	disableSixel(t)
 

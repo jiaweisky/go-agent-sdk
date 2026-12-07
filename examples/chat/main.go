@@ -430,6 +430,7 @@ func chatLoop(ctx context.Context, console *console, renderer *chat) error {
 func runTurn(ctx context.Context, console *console, renderer *chat, input string) bool {
 	renderer.beginTurn()
 	renderer.captureTurnStart()
+	console.setFocusWindow(captureFocusWindow())
 	files := renderer.takeAttachments()
 	turnDone := make(chan struct{})
 	go func() {
@@ -453,6 +454,12 @@ func runTurn(ctx context.Context, console *console, renderer *chat, input string
 	} else {
 		renderer.clearStatus()
 	}
+
+	if renderer.computerUsed && !renderer.keepAppFocused() {
+		console.restoreFocus()
+	}
+	console.clearFocusWindow()
+
 	console.write("\n")
 	return action == interruptExit
 }
@@ -619,6 +626,7 @@ func clientOptions(console *console, yolo bool, model, notesURL string) []util.O
 // interactiveQuestion prompts for each "question" the model asks.
 func interactiveQuestion(console *console) agent.QuestionHandlerFunc {
 	return func(request agent.QuestionRequest) ([]schema.QuestionAnswer, error) {
+		console.restoreFocus()
 		answers := make([]schema.QuestionAnswer, 0, len(request.Questions))
 		for _, question := range request.Questions {
 			var message strings.Builder
