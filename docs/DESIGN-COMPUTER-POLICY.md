@@ -4,9 +4,11 @@
 > Scope:
 > 1. agent markdown guidance for user interaction;
 > 2. app/tool permissions plus runtime risk checks for GUI actions;
-> 3. one-shot confirmation and host-level `needs_user` interaction.
+> 3. one-shot confirmation plus host-level `needs_user` information/manual handoff.
 > Relationship: extends `pkg/computer` and `cmd/computer-mcp`; the existing
-> `question` tool stays optional and text-only.
+> `question` tool stays optional and text-only. `docs/DESIGN-COMPUTER-RUNTIME.md`
+> owns execution mechanics; this document owns permission and interaction
+> decisions.
 > Convention: Go snippets are **illustrative only**; code comments must not
 > reference section numbers or this document.
 
@@ -14,7 +16,10 @@
 
 | Date | Change |
 |---|---|
-| 2026-12-03 | First draft: risk classes, app approval profiles, one-shot confirmation, `needs_user`, no target selector DSL. |
+| 2026-12-03 | First draft: risk classes, app confirmation profiles, one-shot confirmation, `needs_user`, no target selector DSL. |
+| 2026-12-05 | Rename the host gate to `ConfirmationGate`; complete the gate interface; separate operator app discovery from runtime policy. |
+| 2026-12-06 | Tighten policy/runtime boundaries; replace remaining approval terminology; bind grants to app/window. |
+| 2026-12-06 | Correct `needs_user` semantics: it is missing information/manual action, not risk confirmation. |
 
 ## 1. Current code facts
 
@@ -30,12 +35,16 @@
 - `pkg/agent/tool.go` asserts a tool permission before the handler with
   `Resources = ["*"]`. GUI target identity is resolved later, inside the
   controller.
-- The agent has a built-in `question` tool. It is text/options-only and can be
-  disabled by tool allowlist or permission rules.
+- The agent has a built-in `question` tool. It is optional, text/options-only,
+  and can be disabled by tool allowlist or permission rules. Do not assume it is
+  available. If it is disabled, there is no generic ask-the-user fallback;
+  `needs_user` is not a replacement for `question`.
 - `computer_screenshot` returns image content; there is no host-level
   `needs_user` attachment path today.
-- There is no GUI target selector config, no `computer_request_user` tool and no
-  separate action-policy engine. This design does not add them.
+- There is no GUI target selector config and no `computer_request_user` tool.
+  This design does not add them.
+- No `RiskJudge`, `ApprovalPolicy`, `ConfirmationGate` or `NeedsUser` code
+  exists yet. This document specifies the intended behavior and interfaces.
 
 ### 1.1 App identity and the allow list
 
@@ -70,7 +79,7 @@ The best source of the exact name is the `app` field returned by
 `computer_launch`). If the app is not allowed yet, use `allowAll` temporarily
 for discovery, then replace it with the exact allow list.
 
-### 1.2 App discovery tool decision
+### 1.2 App discovery is operator tooling
 
 Do not add a model-facing `computer_apps` / `computer_windows` tool for the MVP:
 
@@ -79,10 +88,10 @@ Do not add a model-facing `computer_apps` / `computer_windows` tool for the MVP:
 - A model-facing "list every running app" tool expands the privacy and
   permission surface without helping the actual GUI task.
 
-If a discovery helper is needed, make it an operator-facing CLI command
-(for example `computerctl apps --json`), not an MCP tool exposed to the model.
-The CLI may use platform enumeration directly; it should not require a
-temporary `allowAll` server.
+App discovery is implemented as the operator-facing `computerctl apps` CLI,
+not as an MCP tool. The CLI may use platform enumeration directly; it should not
+require a temporary `allowAll` server. It is operator tooling, not policy
+consumed by the runtime.
 
 #### Implementation sketch
 
@@ -204,10 +213,15 @@ Tests:
 
 ### R1 — Agent behavior guidance
 
-The agent should continue autonomously when tools can obtain information or
-complete the action. It should ask the user only when the task genuinely cannot
-proceed without user input/action. This is delivered as agent markdown; no code
-is required to deploy that part.
+The agent should continue autonomously when tools can obtain the required facts
+and the remaining choice is not user-owned. It may use `question` for user
+intent, preference, a choice, missing textual information, or a textual
+confirmation only when that optional tool is enabled. If `question` is disabled,
+the agent has no generic ask-the-user fallback: it must proceed autonomously or
+stop with a clear failure. `needs_user` is not a fallback for `question`; it is
+used only when the task itself requires user-supplied information or a manual
+action. This is delivered as agent markdown; no code is required to deploy that
+part.
 
 ### R2 — Existing permissions stay coarse
 
@@ -238,7 +252,7 @@ risk classification.
 
 The host must expose whether it can ask the user:
 
-- `available`: MCP elicitation, host UI, IM/Tether or `needs_user`;
+- `available`: MCP elicitation, host UI, IM/Tether or a permission prompt;
 - `unavailable`: no interactive channel (for example a pure chat client that
   cannot park and resume an action);
 - `unknown`: not probed yet.
@@ -261,9 +275,17 @@ no implicit downgrade and no automatic allow.
 ## User interaction
 
 **Decision rule:** continue autonomously when existing tools and accessible
-sources can obtain the information or complete the action. Ask the user only
-when the task genuinely cannot proceed without their input or action. Do not
-ask to compensate for a failed selector, action or script.
+sources can obtain the required facts and the remaining choice is not
+user-owned. When the next step needs user intent, a preference, a choice among
+valid options, a missing textual value, or a textual confirmation, ask through
+`question` only if that optional tool is enabled. If `question` is disabled,
+there is no generic text fallback: proceed autonomously or stop with a clear
+failure. `needs_user` is not a replacement for `question`; use it only when the
+task itself requires user-supplied information or a GUI/manual action (for
+example login credentials, OTP, QR scan, CAPTCHA, UAC/passkey). Do not use
+`question` to compensate for a failed selector, action or script, and do not ask
+to offload work the agent can do. `question` is text/options-only; it is not the
+GUI image channel and not a substitute for `ConfirmationGate`.
 
 - Authentication may be recursive. MFA is a common example: a step may itself
   require another authentication step. Apply these rules at every step and
@@ -277,10 +299,11 @@ ask to compensate for a failed selector, action or script.
 - push, passkey/security key, UAC or password manager: ask the user to complete
   it and wait; use `question` only if a textual handoff is needed. Never capture
   a secure desktop.
-- Payment: require explicit approval.
+- Payment: require explicit confirmation.
 - If no available tool or source can provide the value/action, ask with
-  `question`. If `question` is unavailable, return `needs_user`/handoff through
-  the host.
+  `question` when enabled. If the blocker is user-only and `question` is
+  unavailable, return `needs_user`/host handoff; never use that for mere
+  clarification.
 - If progress stalls, distinguish the cause:
   - your selector/action/script failed: fix it or try another approach; do not
     ask the user to solve your implementation problem;
@@ -297,7 +320,7 @@ ask to compensate for a failed selector, action or script.
   logs, profiles, routes or memory. Use them only to fill the target field;
   prefer host secret injection.
 - If the user cancels or refuses, stop that path; do not retry or treat it as
-  approval.
+  confirmation.
 - After the user responds, re-observe the screen and continue from there.
 ```
 
@@ -321,7 +344,8 @@ grids use host interaction (`needs_user`), not `question` attachments.
 app allowlist
   → tool permission
   → runtime RiskJudge
-  → one-shot confirmation / needs_user
+  → one-shot confirmation
+  → needs_user: handoff and resume
   → execute
   → effect verification
 ```
@@ -371,11 +395,11 @@ const (
 )
 
 type RiskAssessment struct {
-    Class            RiskClass
-    Reasons          []string
-    RequiresApproval bool
-    Deny             bool
-    Confidence       float64
+    Class                RiskClass
+    Reasons              []string
+    RequiresConfirmation bool
+    Deny                 bool
+    Confidence           float64
 }
 ```
 
@@ -392,25 +416,26 @@ type RiskInput struct {
     Node       *Node       // resolved target, if any
     Action     string      // press/setValue/key/click/drag
     Args       map[string]any
-    Profile    *Profile    // host-owned app approval profile
+    Profile    *Profile    // host-owned app confirmation profile
     Foreground bool
 }
 ```
 
 The model may supply `ref`, coordinates, action and args. It cannot supply
-`risk`, `requiresApproval`, `targetName`, `profile` or any other decision field.
+`risk`, `requiresConfirmation`, `targetName`, `profile` or any other decision
+field.
 
-### 5.2 App approval profile
+### 5.2 App confirmation profile
 
 ```json
 {
   "app": "BankApp",
   "aliases": ["Bank"],
-  "approval": "strict"
+  "mode": "strict"
 }
 ```
 
-`approval` is one of:
+`mode` is one of:
 
 - `relaxed`: confirm payment/destructive/auth only;
 - `standard`: confirm payment/destructive/auth/send;
@@ -425,7 +450,7 @@ code with tests, not in user-configurable selectors.
 Use:
 
 - target role/name/identifier;
-- app approval profile;
+- app confirmation profile;
 - action type;
 - password/verification/account-security context;
 - payment/destructive/send keywords;
@@ -457,7 +482,7 @@ Rules:
 ## 6. One-shot confirmation
 
 ```go
-type RiskRequest struct {
+type ConfirmationRequest struct {
     Action        string
     App           string
     Window        string
@@ -469,19 +494,29 @@ type RiskRequest struct {
     ScreenshotRef string
 }
 
-type RiskGrant struct {
+type ConfirmationGrant struct {
     Action    string
+    App       string
+    Window    string
     Target    string
     Text      string
     Amount    string
     ExpiresAt time.Time
     StepsLeft int
 }
+
+type ConfirmationGate interface {
+    Confirm(ctx context.Context, req ConfirmationRequest) (ConfirmationGrant, error)
+}
 ```
+
+`ConfirmationGate` is implemented by the host. It may use the permission
+handler, MCP elicitation or a desktop prompt. It must not depend on
+the optional `question` tool.
 
 Rules:
 
-- One approval authorizes one matching action only.
+- One confirmation authorizes one matching action only.
 - Bind action + app/window + target + typed text + amount.
 - No `Always` for payment/destructive/auth/send.
 - A mismatch, expiry, cancellation or refusal invalidates the grant.
@@ -500,8 +535,8 @@ Behavior:
 
 - low-risk action, confirmation unavailable: proceed (no confirmation needed);
 - high-risk action, available: ask once;
-- high-risk action, unavailable/unknown: return `confirmation_unavailable` or
-  `needs_user`, do not execute;
+- high-risk action, unavailable/unknown: return `confirmation_unavailable`, do
+  not execute; `needs_user` is a separate missing-information flow;
 - no implicit downgrade;
 - no `allowUnconfirmed` default escape hatch.
 
@@ -509,7 +544,32 @@ A pure chat client that cannot park and resume a pending action is
 `unavailable`. It can still run low-risk actions and read-only tasks, but not
 high-risk ones.
 
-## 8. Host interaction (`needs_user`)
+The host should report this field to the model/runtime. If it reports
+`unavailable` or `unknown`, high-risk actions must fail closed; the runtime must
+not infer availability from the presence of `question`.
+
+## 8. NeedsUser: missing information or manual action
+
+`needs_user` is not an authorization prompt. It means the task cannot continue
+until the user supplies information or performs an action. Risk confirmation is
+a separate `ConfirmationGate` flow; the two may share a host transport but are
+not the same semantic.
+
+Core invariant: `needs_user` is a resumable host handoff for a task that would
+otherwise dead-end. It is independent of whether the optional `question` tool is
+enabled. It is not a fallback for `question`, not a confirmation gate, and not
+just an error report: the host resolves the pending interaction and the same
+task resumes from that point.
+
+Behavior without `needs_user`:
+
+- `question` enabled: the agent may ask and block, or still report that it cannot
+  obtain the value;
+- `question` disabled: the agent may stop or fail with a clear error;
+- neither case preserves a pending task for later continuation.
+
+`needs_user` must exist independently of `question`. With it, the host records
+the pending dependency, resolves it, and resumes the same tool call or task step.
 
 ```go
 type InteractionAttachment struct {
@@ -520,27 +580,48 @@ type InteractionAttachment struct {
     MediaSource string
 }
 
+type NeedsUserField struct {
+    Name     string
+    Label    string
+    Kind     string // text, password, otp, choice
+    Required bool
+    Secret   bool
+}
+
 type NeedsUser struct {
     ID          string
     SessionID   string
+    ToolCallID  string
     Reason      string
     Prompt      string
+    Fields      []NeedsUserField
     Attachments []InteractionAttachment
     ExpiresAt   time.Time
+}
+
+type NeedsUserResult struct {
+    ID     string
+    Action string // submitted, done, cancelled
+    Values map[string]string
+}
+
+type NeedsUserGate interface {
+    Need(ctx context.Context, req NeedsUser) (NeedsUserResult, error)
 }
 ```
 
 Uses:
 
-- risk confirmation;
+- login or account information the agent does not have;
 - QR scan;
-- OTP;
+- OTP or SMS verification;
 - CAPTCHA image grid;
-- UAC/passkey/payment handoff;
+- UAC/passkey handoff;
 - unresolved target takeover.
 
-`question` remains optional text-only. If it is enabled, it can handle textual
-clarification; it is not the GUI image channel and is not required.
+Secrets supplied through `Fields` or host secret injection must not be added to
+the model context or logs. `question` remains optional text-only; it is not the
+GUI image channel and is not required.
 
 ## 9. Execution pipeline
 
@@ -564,7 +645,12 @@ resolve target
   → app allowlist
   → tool permission
   → RiskJudge
-  → deny / approve / needs_user
+  → allow: continue
+  → ask: ConfirmationGate
+  → needs_user: return NeedsUser; resume after user action
+  → deny: stop
+
+after allow or confirmation:
   → execute
   → effect verification
   → record
@@ -582,12 +668,12 @@ resolve target
 |---|---|
 | `pkg/computer/risk.go` | `RiskClass`, `RiskInput`, `RiskAssessment`, `Judge`. |
 | `pkg/computer/profile.go` | `Profile.Risk` (`low`/`normal`/`high`). |
-| `pkg/computer/controller.go` | Run RiskJudge after target resolution; inject `RiskGate`. |
+| `pkg/computer/controller.go` | Run RiskJudge after target resolution; inject `ConfirmationGate`. |
 | `pkg/computer/tools.go` | Ensure every mutation path uses the controller risk check. |
-| `pkg/computer/approval.go` | `RiskRequest`, `RiskGrant`, one-shot consumption. |
+| `pkg/computer/confirmation.go` | `ConfirmationRequest`, `ConfirmationGrant`, one-shot consumption. |
 | `pkg/computer/scene.go` | Optional risk/danger marker for model visibility. |
 | `cmd/computer-mcp/config` | `computer.approvals` app modes; no selector rules. |
-| `cmd/computer-mcp/session` | Build profiles; implement `RiskGate`. |
+| `cmd/computer-mcp/session` | Build profiles; implement `ConfirmationGate`. |
 | `cmd/computer-mcp/tools` | Map `needs_user` / `confirmation_unavailable` / `risk_denied`. |
 | Host | Render `needs_user` attachments and resume sessions. |
 
@@ -631,7 +717,7 @@ Rules:
 
 ### Stage 2 — risk and confirmation
 
-- Add RiskJudge and app approval modes.
+- Add RiskJudge and app confirmation modes.
 - Add one-shot confirmation.
 - Wire all mutation paths.
 - Add confirmation availability to `computer-mcp`.
@@ -643,6 +729,13 @@ Rules:
 - Render screenshots in the host UI/IM.
 - Resume the session after user input.
 - Keep `question` optional and text-only.
+
+Acceptance criteria:
+
+- `NeedsUser` exists independently of `question`;
+- a pending interaction can be stored, answered by the host and resumed;
+- secrets and attachments do not enter the model context;
+- `ConfirmationGate` remains a separate authorization path.
 
 ## 13. Testing
 
@@ -664,7 +757,7 @@ Rules:
 - Risk is runtime-classified; configuration is app-level only.
 - Payment/destructive/auth/send default to ask; system to handoff.
 - No implicit downgrade; no default `allowUnconfirmed`.
-- One-shot approval; no `Always` for high-risk.
+- One-shot confirmation; no `Always` for high-risk.
 - `question` is optional text-only; `needs_user` owns GUI images/handoff.
 
 ## 15. Open questions
@@ -673,7 +766,8 @@ Rules:
 - Whether `Amount` should be extracted automatically or only shown when
   supplied by the user/host.
 - Which host is the first `needs_user` implementation.
-- Whether code-owned app hints are needed beyond app-level `relaxed/standard/strict`.
+- Whether code-owned app hints are needed beyond app-level
+  `relaxed/standard/strict`.
 
 ## References
 
@@ -687,3 +781,5 @@ Rules:
 - `pkg/core/tool/question.go`
 - `pkg/agent/question.go`
 - `cmd/computer-mcp`
+- `cmd/computerctl`
+- Runtime design: `docs/DESIGN-COMPUTER-RUNTIME.md`

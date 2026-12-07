@@ -4,12 +4,13 @@
 > Scope: the runtime around the existing `pkg/computer` tools: background-first
 > execution, a single action gateway, batched steps, screen/route memory, and
 > task scheduling for desktop control.
-> Relationship: this is the runtime design. Authentication and user interaction
-> are specified in `docs/DESIGN-COMPUTER-POLICY.md`; the agent already has
-> the built-in `question` tool and uses the existing `computer_*` tools, so no
-> auth-specific tool or flow is introduced here.
-> Source material: Mika (`https://github.com/wangzan101/Mika`), analysed at
-> commit `d998e0f`.
+> Relationship: this is the runtime design. Authentication, risk confirmation
+> and host interaction are specified in `docs/DESIGN-COMPUTER-POLICY.md`; this
+> runtime consumes the policy's risk and confirmation decisions and surfaces
+> `NeedsUser` handoffs. The `question` tool is optional and text-only, not a
+> runtime dependency.
+> Source material: Mika ([wangzan101/Mika](https://github.com/wangzan101/Mika)),
+> analysed at commit `d998e0f`.
 > Convention: Go snippets are **illustrative only**; code comments must not
 > reference section numbers or this document.
 
@@ -18,6 +19,8 @@
 | Date | Change |
 |---|---|
 | 2026-12-03 | First draft: Mika-informed runtime layers, action gateway, batches, screen/route memory, scheduling, rollout. |
+| 2026-12-05 | Align risk confirmation and `needs_user` with the policy document; remove the duplicate approval interface; clarify batch and tool boundaries. |
+| 2026-12-06 | Tighten the policy/runtime boundary; replace remaining approval terminology with confirmation. |
 
 ## 1. Why this document exists
 
@@ -74,12 +77,12 @@ portable parts.
 | Area | Current implementation | Gap |
 |---|---|---|
 | Tools | `pkg/computer/tools.go` exposes 21 generic tools today. | No batch tool; limited tool metadata. This design adds `computer_do_steps` and `computer_screens`. |
-| Action | `Controller.act` calls `Perform`, re-observes, returns `ActResult.Diff`. | No effect classification, guards, pacing, or one-shot approval. |
+| Action | `Controller.act` calls `Perform`, re-observes, returns `ActResult.Diff`. | No effect classification, guards, pacing, or policy risk confirmation. |
 | Execution | `Act`, `Synthesize`, `RunRoute` require frontmost / call `Activate`. | No `Surface` abstraction or background-first mode. |
 | Routes | `pkg/computer/graph.go` has transitions, routes, `RunRoute`, `Repair`; `Scene.Fingerprint` exists. | No semantic screen nodes/IDs, success gate, miss counters, slots, or replay divergence. |
 | App knowledge | Static `Profile`/`Region` from JSON. | No learned app knowledge or screen maps. |
-| Scheduling | `cmd/computer-mcp/session.Manager` has one global `toolMu`. | No per-app lock, queue, seat limit, or takeover. |
-| User input | Built-in `question` tool (`pkg/core/tool/question.go`, `pkg/agent/question.go`). | Works; no new auth layer needed. |
+| Scheduling | `cmd/computer-mcp/session.Manager` has one global `toolMu` (compatibility baseline). | No per-app lock, queue, seat limit, or takeover. |
+| User input | Permission handler / host `needs_user`; `question` is an optional text channel. | Runtime must not depend on `question`; confirmation availability is explicit. |
 | Observation | `Scene`, `Node`, `ScreenshotResult`, `ActResult.Diff`. | No evidence ledger or normalized screenshot contract. |
 
 ## 4. Design principles
@@ -90,7 +93,7 @@ portable parts.
 
 2. **One mutation gateway.**
    Every UI-changing operation goes through the action executor. Tool choice
-   cannot bypass guards, approval, pacing, verification, or recording.
+   cannot bypass guards, risk confirmation, pacing, verification, or recording.
 
 3. **Effects are explicit.**
    An action returns `done`, `small_change`, `no_effect`, or `place_changed`.
@@ -126,7 +129,7 @@ computer-mcp / host
 ├── Computer Runtime
 │   ├── Surface        foreground | background | auto | isolated
 │   ├── Observer       scene, screenshot, OCR, frame diff
-│   ├── ActionExecutor guards, approval, pacing, execute, verify
+│   ├── ActionExecutor guards, confirmation gate, pacing, execute, verify
 │   ├── ScreenMap      screen nodes, anchors, transitions
 │   ├── RouteMemory    routes, replay, miss counters, staleness
 │   └── EvidenceLedger observations and sources
@@ -164,8 +167,8 @@ Rules:
 
 - The first release may keep `foreground` as the default; `auto` is opt-in until
   background coverage is proven.
-- `auto` with `fallbackForeground: ask` must pause for approval before bringing
-  an app forward.
+- `auto` with `fallbackForeground: ask` must pause for confirmation before
+  bringing an app forward.
 - `background` with `fallbackForeground: deny` returns `needs_foreground`
   instead of stealing focus.
 - `isolated` is not required for the first release.
@@ -184,9 +187,9 @@ type SurfaceCapabilities struct {
 `auto` selects `background` only when the required capability is true. A
 background attempt that needs a missing capability returns `ErrNeedsForeground`,
 not a generic failure; the MCP layer maps it to `needs_foreground`.
-`fallbackForeground: ask` routes that error through the
-same `ApprovalGate` used by irreversible actions; `deny` returns the error to
-the model.
+`fallbackForeground: ask` routes that error through the policy confirmation
+path; `deny` returns the error to the model. If the host has no confirmation
+channel, the action fails closed.
 
 Implementation mapping:
 
@@ -256,7 +259,7 @@ Resolution order:
    coordinate action uses its explicit `x`/`y` args instead.
 
 Add stable sentinel errors: `ErrAmbiguousTarget`, `ErrStaleRef`,
-`ErrNeedsForeground`, and `ErrApprovalDenied`. The MCP layer maps them to stable
+`ErrNeedsForeground`, and `ErrRiskDenied`. The MCP layer maps them to stable
 tool error codes.
 
 The existing `Controller.Act` and `ActResult` can evolve into this shape rather
@@ -269,7 +272,7 @@ resolve target
   → app/window policy
   → pre-action guards
   → lock / screen gate
-  → irreversible-action approval
+  → risk confirmation
   → pacing
   → execute
   → settle / re-observe
@@ -331,49 +334,33 @@ Keep pure ladders:
 Pacing is clock-injected and cancellable. It belongs in the executor, not in each
 tool handler.
 
-### 7.5 Approval
+### 7.5 Risk confirmation
 
-Approval is a one-shot grant bound to observable facts:
+The runtime does not define its own confirmation UI or a second confirmation
+model. Risk classification and one-shot confirmation live in
+`docs/DESIGN-COMPUTER-POLICY.md`; the executor consumes that decision.
 
-- app and window;
-- action and target;
-- typed text, when relevant;
-- payable amount, when relevant;
-- expiry after N actions.
-
-Payment and other irreversible actions remain handoffs. This is a safety
-mechanism, not an auth policy.
-
-The runtime defines an `ApprovalGate` interface but does not own the UI:
-
-```go
-type ApprovalRequest struct {
-    Action string
-    App    string
-    Window string
-    Target Locator
-    Text   string // typed text, when relevant
-    Amount string // payable amount, when relevant
-    Reason string
-}
-
-type Grant struct {
-    ID        string
-    ExpiresAt time.Time
-    StepsLeft int
-}
-
-type ApprovalGate interface {
-    Approve(ctx context.Context, req ApprovalRequest) (Grant, error)
-}
+```text
+resolve target
+  → policy risk decision
+  → allow: execute
+  → ask: host ConfirmationGate
+  → deny: stop
 ```
 
-A host may implement it with the existing `question` tool, the permission
-service, or a desktop prompt. The runtime must not create a second
-question/approval mechanism. The grant is consumed by the next matching action
-only; a mismatch, expiry, run cancellation, or `ErrApprovalDenied` invalidates
-it. Tool permission and runtime approval are additive: both must allow the
-action.
+Rules:
+
+- The grant is one-shot and bound to action, app/window, target, typed text and
+  amount.
+- No `Always` for high-risk actions.
+- A mismatch, expiry, cancellation or refusal invalidates the grant.
+- If confirmation is unavailable, the action fails closed.
+- The runtime must not depend on `question`; `question` is only an optional
+  text channel.
+- `Surface` fallback (`fallbackForeground: ask`) uses the same confirmation
+  path, not a separate confirmation mechanism.
+- Tool permission and risk confirmation are additive: both must allow the
+  action.
 
 ## 8. `computer_do_steps`
 
@@ -436,14 +423,15 @@ Rules:
   stop, not a continuation.
 - A durable locator must resolve to exactly one target; multiple matches stop
   the batch and ask for a more specific selector.
-- Stop on expectation mismatch, app switch, guard stop, approval requirement, or
-  a user message.
+- Stop on expectation mismatch, app switch, guard stop, or a user message.
+- If the next step requires risk confirmation, stop before executing it. A batch
+  step does not consume or extend a high-risk grant.
 - Return `stoppedAt`, the current scene summary, and a compact list of completed
   steps.
 - A batch is not a transaction; report exactly how far it got.
 
 Mika reference: `BatchRunner.kt:99-212` (validation, one surface, settle between
-steps, stop conditions, per-step waits, no approval-consuming steps).
+steps, stop conditions, per-step waits, no confirmation-consuming steps).
 
 ## 9. ScreenMap and route memory
 
@@ -490,6 +478,10 @@ Discovery tool:
 It returns screen records with `id`, `label`, `app`, `anchors`, `visits`,
 `status`, `observedAtSeconds`, and `appVersion`. `current: true` returns only
 the screen currently observed by the controller. The tool is read-only.
+
+`computer_screens` is an MCP read tool for the ScreenMap. App discovery is a
+separate operator-only CLI, `computerctl apps`; it is not exposed to the model.
+Do not merge these two capabilities.
 
 Recognition is model-free:
 
@@ -666,6 +658,8 @@ Rules:
 - Waiting for a busy app does not fail the run; it publishes a waiting state.
 - Cancellation while queued is different from cancellation while running.
 - A run waiting for a human keeps its seat or releases it according to policy.
+- If confirmation is unavailable, a high-risk action fails closed; it does not
+  wait indefinitely.
 
 Ownership is not just the app name:
 
@@ -759,7 +753,7 @@ type ToolMeta struct {
 Use it to drive:
 
 - batch validation;
-- approval risk;
+- risk/confirmation category;
 - tool grouping and prompt size;
 - deterministic tool ordering.
 
@@ -835,8 +829,8 @@ do not put them in the runtime block.
 
 - Effect classification: done, small change, no effect, app changed.
 - Guards: no-effect ladder, reread loop, repeated failure, budget.
-- Approval: one-shot binding, expiry, mismatch rejection.
-- Batch: stop on mismatch, app switch, missing target, approval, user message.
+- Risk confirmation: one-shot binding, expiry, mismatch rejection.
+- Batch: stop on mismatch, app switch, missing target, risk confirmation, user message.
 - Route: record only success, replay precondition failure, divergence, disable
   after repeated misses, app-version skip.
 - Scheduler: same-app serialization, different-app concurrency, queued cancel,
@@ -887,5 +881,8 @@ Mika paths are relative to the upstream repository at
 - Go controller: `pkg/computer/controller.go`
 - Go graph/routes: `pkg/computer/graph.go`
 - Go profiles: `pkg/computer/profile.go`
+- Computer policy: `docs/DESIGN-COMPUTER-POLICY.md` (risk confirmation,
+  `needs_user`)
+- Operator app discovery: `cmd/computerctl` (not model-exposed)
 - Go question tool: `pkg/core/tool/question.go`, `pkg/agent/question.go`
 - Go computer MCP: `cmd/computer-mcp`
