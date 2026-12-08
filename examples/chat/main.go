@@ -392,6 +392,7 @@ func writeBanner(console *console, yolo bool) {
 		console.write(yellow + "warning: --yolo skips all permission prompts" + reset + "\n")
 	}
 	console.write("Chat with go-agent-sdk (Ctrl+D or /exit to exit; Esc interrupts; type during a turn to steer it)\n")
+	console.write(dim + "Ctrl+C / Ctrl+V are handled by the terminal for copy/paste." + reset + "\n")
 	console.write(
 		dim + "SessionHooks: lifecycle logged as [hook]; \"?<text>\" asks for a concise answer; rm -rf is denied" + reset + "\n", //nolint:lll // UI banner
 	)

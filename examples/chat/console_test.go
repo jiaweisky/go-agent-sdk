@@ -11,13 +11,26 @@ import (
 )
 
 // TestEditorEscIsIgnored guards that a lone Esc does not end input; exit is
-// Ctrl+C / Ctrl+D.
+// Ctrl+D.
 func TestEditorEscIsIgnored(t *testing.T) {
 	var out strings.Builder
 	editor := &editor{in: bufio.NewReader(strings.NewReader("")), out: &out}
 	state := &lineState{}
 	if err := editor.applyEscape(state); err != nil {
 		t.Fatalf("lone Esc returned %v, want nil", err)
+	}
+}
+
+func TestEditorLeavesCopyPasteKeysToTerminal(t *testing.T) {
+	var out strings.Builder
+	editor := &editor{in: bufio.NewReader(strings.NewReader("\x03\x16x\n")), out: &out}
+
+	line, err := editor.readLine("> ")
+	if err != nil {
+		t.Fatalf("readLine: %v", err)
+	}
+	if line != "x" {
+		t.Fatalf("line = %q, want x", line)
 	}
 }
 
