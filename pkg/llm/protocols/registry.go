@@ -114,9 +114,11 @@ var registry = map[schema.ProtocolID]ProtocolEntry{
 	schema.ProtocolID(OpenAIChatHTTPRoute.ID): {
 		Route: OpenAIChatHTTPRoute, Scheme: AuthBearer,
 		// PDF documents take a Files API file_id; images/audio stay inline or url.
+		// The wire only accepts media in user messages; tool messages are text.
 		Media: ProtocolMediaSupport{
 			MIMEs:          openAIChatProfile.MIMEs(),
 			Sources:        []MediaSource{MediaSourceInline, MediaSourceURL, MediaSourceFile},
+			Roles:          []string{"user"},
 			NoInlineSource: openaiChatDocumentMIMESet,
 			NoURLSource:    openaiChatDocumentMIMESet,
 			SourceMIMEs:    map[MediaSource]map[string]struct{}{MediaSourceFile: openaiChatDocumentMIMESet},
@@ -124,12 +126,22 @@ var registry = map[schema.ProtocolID]ProtocolEntry{
 	},
 	schema.ProtocolID(OpenAICompatibleChatHTTPRoute.ID): {
 		Route: OpenAICompatibleChatHTTPRoute, Scheme: AuthBearer,
-		Media: ProtocolMediaSupport{MIMEs: openAICompatibleProfile.MIMEs(), Sources: []MediaSource{MediaSourceInline, MediaSourceURL}},
+		// The wire only accepts media in user messages; tool messages are text.
+		Media: ProtocolMediaSupport{
+			MIMEs:   openAICompatibleProfile.MIMEs(),
+			Sources: []MediaSource{MediaSourceInline, MediaSourceURL},
+			Roles:   []string{"user"},
+		},
 	},
 	schema.ProtocolID(DeepSeekChatHTTPRoute.ID): {
 		Route: DeepSeekChatHTTPRoute, Scheme: AuthBearer,
 		// DeepSeek: images (image_url) + its `file` block (Files API file_id).
-		Media: ProtocolMediaSupport{MIMEs: deepSeekProfile.MIMEs(), Sources: []MediaSource{MediaSourceInline, MediaSourceURL, MediaSourceFile}},
+		// The wire only accepts media in user messages; tool messages are text.
+		Media: ProtocolMediaSupport{
+			MIMEs:   deepSeekProfile.MIMEs(),
+			Sources: []MediaSource{MediaSourceInline, MediaSourceURL, MediaSourceFile},
+			Roles:   []string{"user"},
+		},
 	},
 	schema.ProtocolID(AnthropicMessagesHTTPRoute.ID): {
 		Route:      AnthropicMessagesHTTPRoute,

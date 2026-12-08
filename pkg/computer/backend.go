@@ -80,6 +80,13 @@ var (
 	ErrNoFrontmost = errors.New("computer: no frontmost application")
 	// ErrNoWindow reports that the application exposes no accessible window.
 	ErrNoWindow = errors.New("computer: no accessible window")
+	// ErrCaptureBlank reports that the platform returned an empty (all-black)
+	// frame, usually because a GPU-composited window was minimized or occluded.
+	ErrCaptureBlank = errors.New("computer: capture is blank")
+	// ErrNeedsElevation reports that input cannot reach the target because the
+	// target process runs at a higher integrity level and Windows UIPI blocks the
+	// injection. The host must run the agent elevated (or lower the target).
+	ErrNeedsElevation = errors.New("computer: input blocked by UIPI; run the agent as administrator")
 	// ErrElementNotFound reports that a ref is unknown in the current scene.
 	ErrElementNotFound = errors.New("computer: element not found")
 	// ErrNoScene reports that Act or Find ran before Observe.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -45,6 +46,13 @@ type editor struct {
 	in      keyReader
 	out     io.Writer
 	history []string
+	// mu guards the active prompt snapshot so a notice can be printed above a
+	// prompt and the prompt redrawn without racing the editor's own draw.
+	mu     sync.Mutex
+	active bool
+	prompt string
+	line   []rune
+	pos    int
 	// width reports the terminal width in columns, or 0 when unknown. A line
 	// wider than the terminal is drawn as a scrolling window instead of being
 	// allowed to wrap: the in-place redraw assumes the line occupies one row.
@@ -61,21 +69,61 @@ type lineState struct {
 
 func (e *editor) readLine(prompt string) (string, error) {
 	state := lineState{runes: make([]rune, 0, 64), historyIndex: len(e.history)}
+	e.mu.Lock()
+	e.active = true
+	e.prompt = prompt
+	e.syncLocked(state)
 	e.draw(prompt, state.runes, state.pos)
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.active = false
+		e.mu.Unlock()
+	}()
+
 	for {
 		r, _, err := e.in.ReadRune()
 		if err != nil {
 			return "", err
 		}
+
+		e.mu.Lock()
 		submit, err := e.applyKey(&state, r)
 		if err != nil {
+			e.mu.Unlock()
 			return "", err
 		}
 		if submit {
+			e.mu.Unlock()
 			return e.remember(state.runes), nil
 		}
+		e.syncLocked(state)
 		e.draw(prompt, state.runes, state.pos)
+		e.mu.Unlock()
 	}
+}
+
+// syncLocked refreshes the snapshot used by notify. The caller holds e.mu.
+func (e *editor) syncLocked(state lineState) {
+	e.line = append(e.line[:0], state.runes...)
+	e.pos = state.pos
+}
+
+// notify prints text above the active prompt and redraws the prompt. It reports
+// false when no prompt is active, so the caller can write normally.
+func (e *editor) notify(text string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.active {
+		return false
+	}
+	fmt.Fprint(e.out, "\r\x1b[K")
+	fmt.Fprint(e.out, text)
+	if !strings.HasSuffix(text, "\n") {
+		fmt.Fprint(e.out, "\r\n")
+	}
+	e.draw(e.prompt, e.line, e.pos)
+	return true
 }
 
 // applyKey applies one key to the line, and reports whether it was submitted

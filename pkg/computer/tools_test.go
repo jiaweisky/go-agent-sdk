@@ -21,6 +21,7 @@ type fakeBackend struct {
 	performedArgs    []map[string]any
 	performErr       error
 	activated        []int
+	activateErr      error
 	after            *Scene
 	afterFront       *Window
 	snapshots        int
@@ -85,6 +86,10 @@ func (f *fakeBackend) Find(_ context.Context, app string) (*Window, error) {
 
 func (f *fakeBackend) Activate(_ context.Context, pid int) error {
 	f.activated = append(f.activated, pid)
+	if f.activateErr != nil {
+		return f.activateErr
+	}
+
 	f.front = &Window{PID: pid, App: f.window.App}
 	return nil
 }
@@ -389,6 +394,56 @@ func TestScreenshotUsesTarget(t *testing.T) {
 	}
 	if _, err := os.Stat(result.Path); err != nil {
 		t.Fatalf("screenshot file: %v", err)
+	}
+}
+
+func TestScreenshotActivatesTargetBeforeCapture(t *testing.T) {
+	backend := newFakeBackend()
+	controller := newTestController(t, backend)
+	controller.screenshotDir = t.TempDir()
+	if _, err := controller.ObserveApp(context.Background(), "WeCom"); err != nil {
+		t.Fatalf("ObserveApp: %v", err)
+	}
+
+	// Another app is covering the target; the capture must re-activate it first
+	// instead of recording the covering app.
+	backend.front = &Window{PID: 2, App: "Other"}
+
+	result, err := controller.Screenshot(context.Background())
+	if err != nil {
+		t.Fatalf("Screenshot: %v", err)
+	}
+
+	if backend.screenshotPID != 1 {
+		t.Fatalf("screenshot pid = %d, want target 1", backend.screenshotPID)
+	}
+
+	if len(backend.activated) != 1 || backend.activated[0] != 1 {
+		t.Fatalf("activated = %v, want [1]", backend.activated)
+	}
+
+	if !result.Activated || result.App != "WeCom" {
+		t.Fatalf("result = %+v, want activated app WeCom", result)
+	}
+}
+
+func TestScreenshotFailsWhenTargetCannotActivate(t *testing.T) {
+	backend := newFakeBackend()
+	backend.activateErr = errors.New("foreground lock")
+	controller := newTestController(t, backend)
+	controller.screenshotDir = t.TempDir()
+	if _, err := controller.ObserveApp(context.Background(), "WeCom"); err != nil {
+		t.Fatalf("ObserveApp: %v", err)
+	}
+
+	backend.front = &Window{PID: 2, App: "Other"}
+
+	_, err := controller.Screenshot(context.Background())
+	if !errors.Is(err, ErrAppChanged) {
+		t.Fatalf("Screenshot error = %v, want ErrAppChanged", err)
+	}
+	if backend.screenshotPID != 0 {
+		t.Fatalf("screenshot ran on pid %d despite activation failure", backend.screenshotPID)
 	}
 }
 
@@ -1233,6 +1288,59 @@ func TestTargetWindowChanged(t *testing.T) {
 	}
 }
 
+func TestClickAtImageOnlySchema(t *testing.T) {
+	// imageX/imageY alone must be accepted: x/y are optional now, so the
+	// generated schema must not require them.
+	clickTool := newTestController(t, newFakeBackend()).clickAtTool()
+
+	encoded, err := json.Marshal(clickTool.Parameters.Model())
+	if err != nil {
+		t.Fatalf("marshal schema: %v", err)
+	}
+
+	var schema struct {
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal(encoded, &schema); err != nil {
+		t.Fatalf("unmarshal schema: %v", err)
+	}
+
+	for _, field := range schema.Required {
+		if field == "x" || field == "y" {
+			t.Fatalf("schema still requires %q: %s", field, encoded)
+		}
+	}
+}
+
+func TestClickAtImageCoordinates(t *testing.T) {
+	backend := newFakeBackend()
+	controller := newTestController(t, backend)
+	if _, err := controller.Observe(context.Background()); err != nil {
+		t.Fatalf("Observe: %v", err)
+	}
+
+	controller.lastShot = &ScreenshotResult{
+		Window: &Rect{X: 100, Y: 200},
+		Scale:  2,
+	}
+
+	out, err := controller.clickAtTool().Handler(context.Background(), map[string]any{
+		"imageX": 20, "imageY": 40,
+	}, agent.ToolContext{})
+	if err != nil {
+		t.Fatalf("click handler: %v", err)
+	}
+	if result, ok := out.(syntheticOutput); !ok || !result.OK {
+		t.Fatalf("output = %#v", out)
+	}
+	if len(backend.synthesized) != 1 {
+		t.Fatalf("synthesized = %+v", backend.synthesized)
+	}
+	if got := backend.synthesized[0]; got.X != 110 || got.Y != 220 {
+		t.Fatalf("click = (%d,%d), want (110,220)", got.X, got.Y)
+	}
+}
+
 func TestClickAtRightButton(t *testing.T) {
 	backend := newFakeBackend()
 	controller := newTestController(t, backend)
@@ -1624,6 +1732,20 @@ func TestFindUsesTargetNotFrontmost(t *testing.T) {
 	}
 }
 
+func TestMapScreenshotPoint(t *testing.T) {
+	shot := ScreenshotResult{
+		Window: &Rect{X: 227, Y: 351, W: 2400, H: 1350},
+		Scale:  1,
+	}
+
+	x, y, err := mapScreenshotPoint(shot, 2050, 351)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x != 2277 || y != 702 {
+		t.Fatalf("point = (%d,%d), want (2277,702)", x, y)
+	}
+}
 func TestScreenshot(t *testing.T) {
 	controller := newTestController(t, newFakeBackend())
 	result, err := controller.Screenshot(context.Background())

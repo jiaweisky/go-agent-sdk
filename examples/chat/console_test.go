@@ -21,7 +21,62 @@ func TestEditorEscIsIgnored(t *testing.T) {
 	}
 }
 
-func TestEditorLeavesCopyPasteKeysToTerminal(t *testing.T) {
+func TestBracketedPasteTextGoesToInput(t *testing.T) {
+	reader := bufio.NewReader(strings.NewReader("hello\x1b[201~"))
+	console := &console{keys: make(chan rune, 8)}
+
+	console.readPaste(reader)
+	close(console.keys)
+
+	var got strings.Builder
+	for r := range console.keys {
+		got.WriteRune(r)
+	}
+	if got.String() != "hello" {
+		t.Fatalf("paste = %q, want hello", got.String())
+	}
+}
+
+func TestBracketedPasteLongTextIsNotTruncated(t *testing.T) {
+	text := strings.Repeat("x", 256)
+	reader := bufio.NewReader(strings.NewReader(text + "\x1b[201~"))
+	console := &console{keys: make(chan rune, 8)}
+	got := make(chan string, 1)
+
+	go func() {
+		var b strings.Builder
+		for i := 0; i < len(text); i++ {
+			b.WriteRune(<-console.keys)
+		}
+		got <- b.String()
+	}()
+
+	console.readPaste(reader)
+	select {
+	case pasted := <-got:
+		if pasted != text {
+			t.Fatalf("paste length = %d, want %d", len(pasted), len(text))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("long paste did not finish")
+	}
+}
+
+func TestBracketedPasteEmptyReadsClipboard(t *testing.T) {
+	reader := bufio.NewReader(strings.NewReader("\x1b[201~"))
+	console := &console{}
+	called := make(chan struct{}, 1)
+	console.setPasteHandler(func() { called <- struct{}{} })
+
+	console.readPaste(reader)
+	select {
+	case <-called:
+	case <-time.After(time.Second):
+		t.Fatal("empty paste did not request the clipboard")
+	}
+}
+
+func TestEditorIgnoresCopyPasteKeys(t *testing.T) {
 	var out strings.Builder
 	editor := &editor{in: bufio.NewReader(strings.NewReader("\x03\x16x\n")), out: &out}
 

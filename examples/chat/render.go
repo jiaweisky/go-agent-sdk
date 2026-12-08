@@ -60,9 +60,11 @@ type chat struct {
 	// dataRoot is the client's state root (root/.data), so /tool-output can find
 	// the SDK's spilled-output directory.
 	dataRoot string
-	// attachments are images queued with /attach; they are sent with the next
-	// message and then cleared.
+	// attachments are images queued with /attach or clipboard paste; they are
+	// sent with the next message and then cleared.
+	attachMu    sync.Mutex
 	attachments []schema.PromptFileAttachment
+	nextImage   int
 	// todos caches the parent session's task list, from todo.updated events, so
 	// /todos can show it on demand.
 	todos        map[string][]schema.SessionTodoInfo

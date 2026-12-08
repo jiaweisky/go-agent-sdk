@@ -23,6 +23,14 @@ type ToolContext struct {
 	Progress func(structured map[string]any, content []tool.Content) error
 }
 
+// ModelContentProvider lets a tool handler return richer model content than its
+// JSON result: for example an image (tool.FileContent) alongside a text summary.
+// A handler output implementing this interface is used verbatim as the tool's
+// model content; its JSON encoding still forms the structured result.
+type ModelContentProvider interface {
+	ModelToolContent() []tool.Content
+}
+
 // Tool is a user-defined tool exposed to the model.
 type Tool struct {
 	Name        string
@@ -177,7 +185,10 @@ func (t Tool) coreTool(permission core.Permission) tool.Tool {
 				Progress:   tctx.Progress,
 			})
 		},
-		ToModelOutput: func(input map[string]any, output any) []tool.Content {
+		ToModelOutputRaw: func(input map[string]any, output any) []tool.Content {
+			if provider, ok := output.(ModelContentProvider); ok {
+				return provider.ModelToolContent()
+			}
 			return []tool.Content{tool.TextContent{Text: ToolOutputText(output)}}
 		},
 	})

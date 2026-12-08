@@ -300,23 +300,30 @@ func validateAction(action string) error {
 }
 
 type clickAtInput struct {
-	X      int    `json:"x" jsonschema:"Global screen x in points."`
-	Y      int    `json:"y" jsonschema:"Global screen y in points."`
+	X      *int   `json:"x,omitempty" jsonschema:"Global screen x in points; pass with y, or use imageX/imageY instead."`
+	Y      *int   `json:"y,omitempty" jsonschema:"Global screen y in points; pass with x, or use imageX/imageY instead."`
+	ImageX *int   `json:"imageX,omitempty" jsonschema:"x in the last computer_screenshot image; mapped through its window/scale."`
+	ImageY *int   `json:"imageY,omitempty" jsonschema:"y in the last computer_screenshot image; mapped through its window/scale."`
 	Button string `json:"button,omitempty" jsonschema:"Mouse button: left (default), right or middle."`
 	Goal   string `json:"goal,omitempty" jsonschema:"Optional goal; same-goal actions form a route."`
 }
 
 type syntheticOutput struct {
-	OK      bool   `json:"ok"`
-	Status  string `json:"status,omitempty"`
-	Message string `json:"message,omitempty"`
-	Hint    string `json:"hint,omitempty"`
+	OK          bool    `json:"ok"`
+	Status      string  `json:"status,omitempty"`
+	Message     string  `json:"message,omitempty"`
+	Hint        string  `json:"hint,omitempty"`
+	Changed     *bool   `json:"changed,omitempty"`
+	ChangeRatio float64 `json:"changeRatio,omitempty"`
 }
 
 func (c *Controller) clickAtTool() agent.Tool {
 	tool := define("computer_click_at",
-		"Click a global screen point. Use button=right for context menus. The target is activated "+
-			"automatically when it lost focus; use computer_screenshot's window/scale to map pixels.",
+		"Click a global screen point (x/y), or pass imageX/imageY as pixels from the last "+
+			"computer_screenshot image (the SDK maps them through that image's scale). Use button=right for "+
+			"context menus. The target is activated automatically when it lost focus. After the click it "+
+			"reports changed/changeRatio: changed=false means the screen did not change, so the click missed "+
+			"its target and you must re-observe before retrying.",
 		func(ctx context.Context, in clickAtInput) (syntheticOutput, error) {
 			ctx, cancel := bounded(ctx, actTimeout)
 			defer cancel()
@@ -330,11 +337,45 @@ func (c *Controller) clickAtTool() agent.Tool {
 				return syntheticOutput{OK: false}, fmt.Errorf("computer: unknown mouse button %q", in.Button)
 			}
 
+			x, y := 0, 0
+			switch {
+			case in.ImageX != nil || in.ImageY != nil:
+				shot := c.lastScreenshot()
+				if shot == nil {
+					return syntheticOutput{OK: false}, errors.New("computer: call computer_screenshot before using image coordinates")
+				}
+
+				imageX, imageY := 0, 0
+				if in.ImageX != nil {
+					imageX = *in.ImageX
+				}
+				if in.ImageY != nil {
+					imageY = *in.ImageY
+				}
+
+				var err error
+				x, y, err = mapScreenshotPoint(*shot, imageX, imageY)
+				if err != nil {
+					return syntheticOutput{OK: false}, err
+				}
+			case in.X != nil && in.Y != nil:
+				x, y = *in.X, *in.Y
+			default:
+				return syntheticOutput{OK: false}, errors.New("computer: click needs x and y, or imageX and imageY")
+			}
+
+			previous := c.lastScreenshot()
+
 			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{
-				Kind: "click", Button: button, X: in.X, Y: in.Y,
+				Kind: "click", Button: button, X: x, Y: y,
 			}, in.Goal)
 
-			return syntheticOutput{OK: err == nil}, err
+			output := syntheticOutput{OK: err == nil}
+			if err == nil && previous != nil {
+				output.Changed, output.ChangeRatio = c.visualChanged(ctx, previous)
+			}
+
+			return output, err
 		})
 	tool.Permission = PermissionAction
 
@@ -809,14 +850,21 @@ type keyInput struct {
 func (c *Controller) keyTool() agent.Tool {
 	tool := define("computer_key",
 		"Send a key combo to the target app (for example cmd+f or cmd+v). The target is activated automatically "+
-			"when it lost focus.",
+			"when it lost focus. After sending it reports changed/changeRatio: changed=false means the screen did "+
+			"not change, so the key had no visible effect.",
 		func(ctx context.Context, in keyInput) (syntheticOutput, error) {
 			ctx, cancel := bounded(ctx, actTimeout)
 			defer cancel()
 
+			previous := c.lastScreenshot()
 			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{Kind: "key", Combo: in.Combo}, in.Goal)
 
-			return syntheticOutput{OK: err == nil}, err
+			output := syntheticOutput{OK: err == nil}
+			if err == nil && previous != nil {
+				output.Changed, output.ChangeRatio = c.visualChanged(ctx, previous)
+			}
+
+			return output, err
 		})
 	tool.Permission = PermissionAction
 
@@ -976,8 +1024,11 @@ type screenshotInput struct {
 
 func (c *Controller) screenshotTool() agent.Tool {
 	return readTool(define("computer_screenshot",
-		"Capture the target window to a managed PNG. Returns the window frame, pixel size and scale so "+
-			"image pixels map to global points: point = window.x + pixel/scale.",
+		"Capture the target window. The target is activated first, so the image reflects that app rather "+
+			"than whatever currently covers it. The delivered image is a downscaled JPEG with a labeled "+
+			"coordinate grid (lines every 200px, labels every 400px); read the target's pixel off the grid "+
+			"and pass it as imageX/imageY to computer_click_at (the SDK maps it back automatically). If the "+
+			"result reports the image was omitted, read the returned path instead.",
 		func(ctx context.Context, in screenshotInput) (ScreenshotResult, error) {
 			ctx, cancel := bounded(ctx, screenshotTimeout)
 			defer cancel()

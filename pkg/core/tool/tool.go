@@ -89,6 +89,10 @@ type Config[Input, Output, Structured any] struct {
 	Execute            func(execCtx context.Context, input Input, ctx Context) (Output, error)
 	ToStructuredOutput func(input Input, output any) (Structured, error)
 	ToModelOutput      func(input Input, output any) []Content
+	// ToModelOutputRaw, when set, builds the model content from the raw Execute
+	// output instead of the schema-encoded value. It lets a tool return media
+	// (for example an image) that must not be carried through JSON encoding.
+	ToModelOutputRaw func(input Input, output Output) []Content
 }
 
 func Make[Input, Output, Structured any](cfg Config[Input, Output, Structured]) *Def[Input, Output, Structured] {
@@ -169,10 +173,15 @@ func Make[Input, Output, Structured any](cfg Config[Input, Output, Structured]) 
 			}
 
 			var content []Content
-			if cfg.ToModelOutput != nil {
+			switch {
+			case cfg.ToModelOutputRaw != nil:
+				content = cfg.ToModelOutputRaw(input, output)
+			case cfg.ToModelOutput != nil:
 				content = cfg.ToModelOutput(input, encoded)
-			} else if s, ok := encoded.(string); ok {
-				content = []Content{TextContent{Text: s}}
+			default:
+				if s, ok := encoded.(string); ok {
+					content = []Content{TextContent{Text: s}}
+				}
 			}
 
 			return toToolOutput(structured, content), nil

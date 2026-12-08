@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	_ "image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -58,6 +59,7 @@ type Controller struct {
 	poll          time.Duration
 	scene         *Scene
 	target        *Window
+	lastShot      *ScreenshotResult
 	graph         Graph
 	profiles      *ProfileSet
 	vision        Vision
@@ -84,6 +86,7 @@ func (c *Controller) Close() error {
 	c.closed = true
 	c.scene = nil
 	c.target = nil
+	c.lastShot = nil
 
 	if closer, ok := c.backend.(backendCloser); ok {
 		return closer.Close()
@@ -343,8 +346,14 @@ func (c *Controller) observeWindowLocked(ctx context.Context, w *Window) (*Scene
 	scene.InputMode = scene.detectInputMode()
 	scene.Fingerprint = scene.computeFingerprint()
 	scene.Compact(c.maxNodes)
+
+	target := &Window{PID: w.PID, App: w.App, BundleID: w.BundleID, Title: w.Title, handle: w.handle}
+	if !sameScreenTarget(c.target, target) {
+		c.lastShot = nil
+	}
+
 	c.scene = scene
-	c.target = &Window{PID: w.PID, App: w.App, BundleID: w.BundleID, Title: w.Title, handle: w.handle}
+	c.target = target
 
 	return scene, nil
 }
@@ -445,10 +454,35 @@ func (c *Controller) activateLocked(ctx context.Context, app string) (*Window, e
 		c.scene = nil
 	}
 
+	if !sameScreenTarget(previous, target) {
+		// A screenshot of a different window must not be used to map imageX/
+		// imageY or to compare visual changes on the new target.
+		c.lastShot = nil
+	}
+
 	c.target = &Window{PID: target.PID, App: target.App, BundleID: target.BundleID, Title: target.Title, handle: target.handle}
 	activated := *c.target
 
 	return &activated, nil
+}
+
+// sameScreenTarget reports whether two windows are the same screen target for
+// screenshot mapping purposes: same process and (when known) same window handle.
+// Title changes on one window (for example a browser tab) keep the same target.
+func sameScreenTarget(a, b *Window) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+
+	if a.PID != b.PID {
+		return false
+	}
+
+	if a.handle != 0 && b.handle != 0 && a.handle != b.handle {
+		return false
+	}
+
+	return true
 }
 
 func (c *Controller) activateBackend(ctx context.Context, window *Window) error {
@@ -1355,34 +1389,94 @@ func (c *Controller) WaitFor(ctx context.Context, query string, timeout time.Dur
 	}
 }
 
+// activateForCaptureLocked guarantees the observed target is frontmost before a
+// capture, reporting whether it had to re-activate the target. A screenshot must
+// never silently record whichever app currently covers the target: when the
+// target lost focus it is re-activated, and when it cannot be foregrounded the
+// capture fails instead of returning another app's pixels.
+func (c *Controller) activateForCaptureLocked(ctx context.Context) (bool, error) {
+	if c.target == nil {
+		return false, nil
+	}
+
+	err := c.ensureFrontmostLocked(ctx)
+	if err == nil {
+		return false, nil
+	}
+
+	if !errors.Is(err, ErrAppChanged) {
+		return false, err
+	}
+
+	app := c.target.App
+
+	if _, activateErr := c.activateLocked(ctx, ""); activateErr != nil {
+		return false, fmt.Errorf("%w: %q is not frontmost and could not be activated: %v",
+			ErrAppChanged, app, activateErr)
+	}
+
+	if err := c.ensureFrontmostLocked(ctx); err != nil {
+		return false, err
+	}
+
+	return true, nil
+}
+
+// captureLocked resolves the target, ensures it is frontmost, captures it, and
+// retries once on a blank frame. It does not write a file or update lastShot.
+func (c *Controller) captureLocked(ctx context.Context) (data []byte, mime string, window *Rect, w *Window, activated bool, err error) {
+	w = c.target
+	adopted := false
+	if w == nil {
+		front, frontErr := c.backend.Frontmost(ctx)
+		if frontErr != nil {
+			return nil, "", nil, nil, false, frontErr
+		}
+
+		w = front
+		adopted = true
+	}
+
+	if !c.appAllowed(w) {
+		return nil, "", nil, nil, false, fmt.Errorf("%w: %s (%s)", ErrAppNotAllowed, w.App, w.BundleID)
+	}
+
+	if adopted {
+		c.target = w
+	}
+
+	activated, err = c.activateForCaptureLocked(ctx)
+	if err != nil {
+		return nil, "", nil, nil, false, err
+	}
+
+	w = c.target
+
+	data, mime, window, err = c.backend.Screenshot(ctx, w)
+	if errors.Is(err, ErrCaptureBlank) && w != nil {
+		// A GPU-composited window that is minimized or occluded yields a blank
+		// frame. Bring the target forward and capture again before giving up.
+		if _, activateErr := c.activateLocked(ctx, ""); activateErr == nil && c.target != nil {
+			w = c.target
+			activated = true
+			data, mime, window, err = c.backend.Screenshot(ctx, w)
+		}
+	}
+	if err != nil {
+		return nil, "", nil, nil, false, err
+	}
+
+	return data, mime, window, w, activated, nil
+}
+
 // Screenshot captures the last observed target window and writes it to a
-// managed PNG file under Options.ScreenshotDir.
+// managed PNG file under Options.ScreenshotDir. The target is activated first so
+// the capture reflects that app rather than whatever currently covers it.
 func (c *Controller) Screenshot(ctx context.Context) (ScreenshotResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	w := c.target
-	adopt := false
-
-	if w == nil {
-		front, err := c.backend.Frontmost(ctx)
-		if err != nil {
-			return ScreenshotResult{}, err
-		}
-
-		w = front
-		adopt = true
-	}
-
-	if !c.appAllowed(w) {
-		return ScreenshotResult{}, fmt.Errorf("%w: %s (%s)", ErrAppNotAllowed, w.App, w.BundleID)
-	}
-
-	if adopt {
-		c.target = w
-	}
-
-	data, mime, window, err := c.backend.Screenshot(ctx, w)
+	data, mime, window, w, activated, err := c.captureLocked(ctx)
 	if err != nil {
 		return ScreenshotResult{}, err
 	}
@@ -1412,7 +1506,11 @@ func (c *Controller) Screenshot(ctx context.Context) (ScreenshotResult, error) {
 		return ScreenshotResult{}, err
 	}
 
-	result := ScreenshotResult{Path: path, MIME: mime, Bytes: len(data)}
+	result := ScreenshotResult{Path: path, MIME: mime, Bytes: len(data), Activated: activated, imageData: data}
+	if w != nil {
+		result.App = w.App
+		result.Title = w.Title
+	}
 
 	if config, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
 		result.PixelWidth = config.Width
@@ -1424,8 +1522,18 @@ func (c *Controller) Screenshot(ctx context.Context) (ScreenshotResult, error) {
 
 		if window.W > 0 {
 			result.Scale = float64(result.PixelWidth) / window.W
+
+			if model, modelMIME, modelWidth, modelHeight, ok := buildModelScreenshot(data); ok {
+				result.modelImage = model
+				result.modelMIME = modelMIME
+				result.modelScale = float64(modelWidth) / window.W
+				result.modelWidth = modelWidth
+				result.modelHeight = modelHeight
+			}
 		}
 	}
+
+	c.lastShot = &result
 
 	return result, nil
 }
@@ -1475,17 +1583,62 @@ type Diff struct {
 	Removed       []string `json:"removed,omitempty"`
 }
 
+func (c *Controller) lastScreenshot() *ScreenshotResult {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.lastShot == nil {
+		return nil
+	}
+
+	shot := *c.lastShot
+	return &shot
+}
+
+func mapScreenshotPoint(shot ScreenshotResult, imageX, imageY int) (int, int, error) {
+	if shot.Window == nil {
+		return 0, 0, errors.New("computer: screenshot has no window mapping")
+	}
+
+	// imageX/imageY are pixels in the image the model saw, which is the
+	// downscaled modelImage when present; otherwise the raw capture.
+	scale := shot.modelScale
+	if scale <= 0 {
+		scale = shot.Scale
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+
+	return int(math.Round(shot.Window.X + float64(imageX)/scale)),
+		int(math.Round(shot.Window.Y + float64(imageY)/scale)), nil
+}
+
 // ScreenshotResult is the location of a captured screen image. Window and Scale
 // map image pixels to global screen points: point = Window.X + pixel/Scale.
 type ScreenshotResult struct {
 	Path        string  `json:"path"`
 	MIME        string  `json:"mime"`
 	Bytes       int     `json:"bytes"`
+	App         string  `json:"app,omitempty"`
+	Title       string  `json:"title,omitempty"`
+	Activated   bool    `json:"activated,omitempty"`
 	Window      *Rect   `json:"window,omitempty"`
 	PixelWidth  int     `json:"pixelWidth,omitempty"`
 	PixelHeight int     `json:"pixelHeight,omitempty"`
 	Scale       float64 `json:"scale,omitempty"`
 	UserVisible bool    `json:"userVisible,omitempty"`
+
+	// imageData is the raw PNG kept only so the screenshot tool can hand the
+	// image to the model without a second read; modelImage is the downscaled,
+	// gridded JPEG actually sent to the model. Neither is serialized.
+	imageData []byte
+
+	modelImage  []byte
+	modelMIME   string
+	modelScale  float64
+	modelWidth  int
+	modelHeight int
 }
 
 func diffScenes(before, after *Scene) Diff {

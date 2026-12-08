@@ -757,6 +757,11 @@ func (r *runtime) loadPlugins(opts *ClientOptions) error {
 // the core context with per-plugin options and the runtime tool registrar.
 func (r *runtime) adaptPlugin(config PluginConfig) core.PluginFunc {
 	return func(ctx *core.PluginContext) (func(), error) {
+		if config.Func == nil {
+			// A tools-only plugin contributes through PluginConfig.Tools.
+			return nil, nil
+		}
+
 		return config.Func(&PluginContext{
 			PluginContext: *ctx,
 			Options:       config.Options,

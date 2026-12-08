@@ -67,7 +67,10 @@ type attachmentDecision struct {
 func (p mediaPolicy) decide(role, mime, uri, fileID, mediaSource string, name *string, messageID schema.MessageID) attachmentDecision {
 	source := attachmentSource(mediaSource, uri, fileID)
 	payload := attachmentPayload(uri, fileID, source)
-	if p.allows(role, mime, string(source), payload) {
+	if p.reason == nil {
+		return attachmentDecision{Source: source}
+	}
+	if p.reason(role, mime, string(source), payload) == "" {
 		return attachmentDecision{Source: source}
 	}
 	return attachmentDecision{
@@ -162,32 +165,64 @@ func llmProviderExecuted(provider *schema.SessionMessageAssistantProvider) *bool
 
 // llmToolContent converts the session tool content union to the llm schema
 // union (distinct interface types). A file the target model cannot accept is
-// replaced by a text note.
+// replaced by a text note, except a file the protocol only bars from tool
+// results but accepts in a user message: that file is returned as hoisted media
+// so the caller can re-attach it on a user turn.
 func llmToolContent(
 	content []schema.ToolContent,
 	policy mediaPolicy,
 	messageID schema.MessageID,
-) []llmschema.ToolContent {
+) ([]llmschema.ToolContent, []schema.ToolFileContent) {
 	if content == nil {
-		return nil
+		return nil, nil
 	}
+
 	converted := make([]llmschema.ToolContent, 0, len(content))
+	var hoisted []schema.ToolFileContent
+
 	for _, item := range content {
 		switch value := item.(type) {
 		case schema.ToolTextContent:
 			converted = append(converted, llmschema.ToolTextContent{Type: value.Type, Text: value.Text})
 		case schema.ToolFileContent:
-			decision := policy.decide("tool", value.Mime, value.URI, value.FileID, value.MediaSource, value.Name, messageID)
-			if decision.Omitted {
-				converted = append(converted, llmschema.ToolTextContent{Type: "text", Text: decision.Note})
+			source := attachmentSource(value.MediaSource, value.URI, value.FileID)
+			payload := attachmentPayload(value.URI, value.FileID, source)
+
+			if policy.allows("tool", value.Mime, string(source), payload) {
+				converted = append(converted, llmschema.ToolFileContent{
+					Type: value.Type, URI: value.URI, Mime: value.Mime, Name: value.Name, Source: source, FileID: value.FileID,
+				})
 				continue
 			}
-			converted = append(converted, llmschema.ToolFileContent{
-				Type: value.Type, URI: value.URI, Mime: value.Mime, Name: value.Name, Source: decision.Source, FileID: value.FileID,
+
+			toolReason := ""
+			if policy.reason != nil {
+				toolReason = policy.reason("tool", value.Mime, string(source), payload)
+			}
+
+			if toolReason == string(schema.AttachmentOmitUnsupportedRole) {
+				// The protocol cannot carry this file inside a tool result. If it
+				// can carry it in a user message, deliver it there instead of
+				// flattening it to text the model cannot see.
+				if policy.allows("user", value.Mime, string(source), payload) {
+					hoisted = append(hoisted, value)
+					continue
+				}
+				// Not deliverable as a user message either (for example too
+				// large); report that actionable reason, not the role.
+				converted = append(converted, llmschema.ToolTextContent{
+					Type: "text", Text: policy.omitNote(messageID, value.Name, "user", value.Mime, string(source), payload),
+				})
+				continue
+			}
+
+			converted = append(converted, llmschema.ToolTextContent{
+				Type: "text", Text: policy.omitNote(messageID, value.Name, "tool", value.Mime, string(source), payload),
 			})
 		}
 	}
-	return converted
+
+	return converted, hoisted
 }
 
 func llmToolCall(
@@ -204,23 +239,27 @@ func llmToolCall(
 }
 
 // llmToolResult renders a tool call's result; it reports false for non-terminal
-// states.
+// states. It also returns media the protocol cannot carry in the tool result but
+// can carry in a user message.
 func llmToolResult(
 	tool schema.SessionMessageAssistantTool,
 	providerMetadata llmschema.ProviderMetadata,
 	policy mediaPolicy,
 	messageID schema.MessageID,
-) (llmschema.ContentPart, bool) {
+) (llmschema.ContentPart, []schema.ToolFileContent, bool) {
 	providerExecuted := tool.Provider != nil && tool.Provider.Executed
 	switch state := tool.State.(type) {
 	case schema.SessionMessageToolStateCompleted:
 		var result any
+		var hoisted []schema.ToolFileContent
 		if providerExecuted && state.Result != nil {
 			result = state.Result
 		} else {
+			content, lifted := llmToolContent(state.Content, policy, messageID)
+			hoisted = lifted
 			result = llmschema.ToolOutputToResultValue(llmschema.ToolOutput{
 				Structured: state.Structured,
-				Content:    llmToolContent(state.Content, policy, messageID),
+				Content:    content,
 			})
 		}
 		return llmschema.NewToolResultPart(llmschema.ToolResultPartInput{
@@ -229,7 +268,7 @@ func llmToolResult(
 			Result:           result,
 			ProviderExecuted: llmProviderExecuted(tool.Provider),
 			ProviderMetadata: providerMetadata,
-		}), true
+		}), hoisted, true
 	case schema.SessionMessageToolStateError:
 		var result any
 		if providerExecuted && state.Result != nil {
@@ -244,9 +283,9 @@ func llmToolResult(
 			ResultType:       "error",
 			ProviderExecuted: llmProviderExecuted(tool.Provider),
 			ProviderMetadata: providerMetadata,
-		}), true
+		}), nil, true
 	}
-	return nil, false
+	return nil, nil, false
 }
 
 // llmResultMetadata is the provider's result metadata, falling back to its
@@ -270,7 +309,8 @@ func llmAssistant(message schema.SessionMessageAssistant, model llmschema.ModelS
 	reuseProviderMetadata := sameModel && message.Error == nil
 
 	meaningful := llmMeaningfulContent(llmAssistantContent(message, sameModel, reuseProviderMetadata, policy))
-	results := llmAssistantToolResults(message, reuseProviderMetadata, policy)
+	results, hoisted := llmAssistantToolResults(message, reuseProviderMetadata, policy)
+	results = append(results, hoistedMediaMessage(hoisted)...)
 
 	if len(meaningful) == 0 {
 		return results
@@ -320,7 +360,7 @@ func llmAssistantContent(
 			if reuseProviderMetadata {
 				resultMetadata = llmResultMetadata(part.Provider)
 			}
-			if result, ok := llmToolResult(part, resultMetadata, policy, message.ID); ok {
+			if result, _, ok := llmToolResult(part, resultMetadata, policy, message.ID); ok {
 				content = append(content, call, result)
 			} else {
 				content = append(content, call)
@@ -351,9 +391,12 @@ func llmMeaningfulContent(content []llmschema.ContentPart) []llmschema.ContentPa
 }
 
 // llmAssistantToolResults collects the tool results that are not hosted by the
-// provider.
-func llmAssistantToolResults(message schema.SessionMessageAssistant, reuseProviderMetadata bool, policy mediaPolicy) []llmschema.Message {
-	var results []llmschema.Message
+// provider, and the media they returned that must be delivered on a user turn.
+func llmAssistantToolResults(message schema.SessionMessageAssistant, reuseProviderMetadata bool, policy mediaPolicy) ([]llmschema.Message, []schema.ToolFileContent) {
+	var (
+		results []llmschema.Message
+		hoisted []schema.ToolFileContent
+	)
 	for _, item := range message.Content {
 		tool, ok := item.(schema.SessionMessageAssistantTool)
 		if !ok {
@@ -366,11 +409,40 @@ func llmAssistantToolResults(message schema.SessionMessageAssistant, reuseProvid
 		if reuseProviderMetadata {
 			metadata = llmResultMetadata(tool.Provider)
 		}
-		if result, ok := llmToolResult(tool, metadata, policy, message.ID); ok {
+		if result, lifted, ok := llmToolResult(tool, metadata, policy, message.ID); ok {
 			results = append(results, llmschema.MessageTool(result))
+			hoisted = append(hoisted, lifted...)
 		}
 	}
-	return results
+	return results, hoisted
+}
+
+// hoistedMediaMessage delivers tool-result media on a user turn. Protocols such
+// as OpenAI-compatible chat only accept images in user messages; a tool result is
+// text-only there, so the image is re-attached here for the model to actually
+// see it.
+func hoistedMediaMessage(files []schema.ToolFileContent) []llmschema.Message {
+	if len(files) == 0 {
+		return nil
+	}
+
+	parts := make([]llmschema.ContentPart, 0, len(files)+1)
+	parts = append(parts, llmschema.NewTextContent("Images returned by the previous tool result:"))
+
+	for _, file := range files {
+		parts = append(parts, llmMedia(schema.PromptFileAttachment{
+			URI:         file.URI,
+			Mime:        file.Mime,
+			Name:        file.Name,
+			MediaSource: file.MediaSource,
+			FileID:      file.FileID,
+		}))
+	}
+
+	return []llmschema.Message{llmschema.NewMessage(llmschema.MessageInput{
+		Role:    llmschema.RoleUser,
+		Content: parts,
+	})}
 }
 
 func toLLMMessage(message schema.SessionMessage, model llmschema.ModelSchema, policy mediaPolicy) []llmschema.Message {

@@ -167,6 +167,7 @@ var helpCommands = []helpEntry{
 		"control desktop tools (requires --computer)"},
 	{"/tool-output [cleanup]", "report or prune spilled tool output"},
 	{"/attach <path> | clear", "attach an image to the next message"},
+	{"/paste", "attach the clipboard image or paste clipboard text"},
 	{"/todos", "show the model's current task list"},
 	{"/diff", "show the last turn's file changes"},
 	{"/undo", "revert the last turn's file changes"},

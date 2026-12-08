@@ -20,8 +20,20 @@ const computerSystemPrompt = `You are a helpful assistant.
 When a task involves controlling a GUI app, prefer the computer_* tools:
 - computer_observe (pass app, or omit app for the frontmost window)
 - computer_activate / computer_launch; pass keep=true only when the user explicitly wants the app left focused; otherwise focus returns to chat at turn end
-- computer_screenshot / computer_ocr (use OCR when the accessibility tree is thin); pass display=true
-  when the user must see the screenshot, QR code or visual (otherwise leave it unset)
+- computer_screenshot / computer_ocr (use OCR when the accessibility tree is thin); both activate the
+  target first and the result reports app/title/activated so you can confirm which app was captured;
+  pass display=true when the user must see the screenshot, QR code or visual (otherwise leave it unset)
+- after computer_screenshot, read the target's pixel off the labeled grid (lines every 200px, labels every
+  400px) and pass it as imageX/imageY to computer_click_at; the SDK maps it back, so do not compute global
+  coordinates yourself
+- vision-only apps (for example WeGame/CEF) expose only the top window node: computer_screenshot delivers a
+  downscaled, gridded JPEG with the result, so read the control's pixel off the grid and click via
+  imageX/imageY; read the returned path only when the result says the image was omitted
+- after a click or key, read the result's changed/changeRatio: changed=false means the screen did not
+  move, so the click missed and you must re-screenshot and aim again; never conclude a popup is closed
+  just because OCR stopped seeing its title (art-text titles are not OCR'd), confirm a visible change
+- if a screenshot is black or its app/title is not the target, activation failed: call computer_activate
+  for the target and retry; do not switch to bash/dxcam/PrintWindow scripts
 - computer_act / computer_click_at (button=right) / computer_context_menu / computer_drag_at /
   computer_scroll_at / computer_key / computer_type
 - computer_slider_solve / computer_pick_icons auto-detect the captcha layout, image, track,
@@ -49,6 +61,9 @@ Pass goal on actions for multi-step tasks so routes can be recorded.`
 // re-evaluates the computer_* tools instead of reusing old shell helpers.
 const computerTurnReminder = "For GUI actions use the computer_* tools (observe, activate, launch, " +
 	"screenshot, ocr, act, click_at, drag_at, scroll_at, key, type, slider_solve, pick_icons). " +
+	"If observe is vision-only or no_active_wnd, use computer_screenshot and click imageX/imageY " +
+	"or x/y mapped by point = window.x + pixel/scale; do not hunt for an accessibility ref. " +
+	"If the screenshot is black or shows another app, computer_activate the target and retry. " +
 	"Captcha tools auto-detect the layout; only pass dialog/piece/gap/icon/image overrides " +
 	"after auto-detection fails. Do not reuse ad-hoc shell or helper scripts from earlier " +
 	"sessions unless those tools fail; re-evaluate the tools on every turn."

@@ -21,6 +21,7 @@ const (
 	keyCtrlE     = 5  // ^E: move to line end
 	keyCtrlH     = 8  // ^H: backspace
 	keyCtrlU     = 21 // ^U: clear line
+	keyCtrlV     = 22 // ^V: paste the system clipboard
 	keyCtrlW     = 23 // ^W: delete word
 	keyEsc       = 27 // ESC: exit (or start of a sequence)
 	keyBackspace = 127
@@ -49,6 +50,9 @@ const (
 	stdinQueue = 64
 	// watchTick is the status-line refresh interval (spinner animation).
 	watchTick = 100 * time.Millisecond
+	// pasteDeliveryTimeout bounds a blocking paste send when no input consumer
+	// is active, so stdin cannot wedge forever.
+	pasteDeliveryTimeout = 2 * time.Second
 	// interruptWindow is how long a first Esc stays armed, so that pressing Esc
 	// again within it interrupts the turn.
 	interruptWindow = 5 * time.Second
@@ -58,9 +62,10 @@ const (
 // width-aware line editor so backspace/delete work for CJK as well as ASCII,
 // independent of the terminal's erase character.
 type console struct {
-	mu     sync.Mutex
-	editor *editor
-	reader *bufio.Reader
+	mu       sync.Mutex
+	promptMu sync.Mutex
+	editor   *editor
+	reader   *bufio.Reader
 	// keys streams raw runes from stdin on a TTY so the turn loop can watch
 	// for Esc while a turn is running. Nil on a non-TTY.
 	keys chan rune
@@ -82,6 +87,11 @@ type console struct {
 	status      string
 	statusDrawn bool
 	lineStart   bool
+	// pasteMu protects onPaste, which is installed after the stdin reader starts.
+	pasteMu sync.Mutex
+	// onPaste handles Ctrl+V and an empty bracketed paste by reading the
+	// system clipboard (image or text). It is set once the chat exists.
+	onPaste func()
 	// draft is the steering input typed while a turn runs, shown in the status
 	// line and submitted with Enter.
 	draft []rune
@@ -98,6 +108,10 @@ func newConsole() (*console, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	// Ask the terminal to wrap pastes in ESC[200~ ... ESC[201~. The empty paste
+	// case is how an image-only clipboard is delivered: terminals cannot put
+	// image bytes in the paste stream.
+	fmt.Fprint(os.Stdout, "\x1b[?2004h")
 	c.keys = make(chan rune, stdinQueue)
 	c.edit = make(chan rune, stdinQueue)
 	go c.readStdin()
@@ -112,7 +126,11 @@ func newConsole() (*console, func(), error) {
 		},
 	}
 	c.out = crlfWriter{os.Stdout}
-	return c, func() { _ = term.Restore(fd, state) }, nil
+	c.editor.out = c.out
+	return c, func() {
+		fmt.Fprint(os.Stdout, "\x1b[?2004l")
+		_ = term.Restore(fd, state)
+	}, nil
 }
 
 // readStdin is the only goroutine that reads stdin, and it routes every rune to
@@ -130,8 +148,168 @@ func (c *console) readStdin() {
 			close(c.edit)
 			return
 		}
+		if r == keyEsc && consumePasteStart(reader) {
+			c.readPaste(reader)
+			continue
+		}
+		// Some terminals send ^V instead of a paste event. Read the clipboard
+		// ourselves rather than dropping the key.
+		if r == keyCtrlV {
+			c.requestPaste()
+			continue
+		}
+		// Alt+V is the explicit fast paste path on Windows terminals that
+		// intercept Ctrl+V for text.
+		if r == keyEsc && consumeAltPaste(reader) {
+			c.requestPaste()
+			continue
+		}
 		c.deliver(r)
 	}
+}
+
+const (
+	pasteStart = "[200~"
+	pasteEnd   = "[201~"
+	// pasteSequenceWait lets a terminal split ESC[200~ across writes. A lone
+	// Esc still only waits this long before it is handed to the editor.
+	pasteSequenceWait = 30 * time.Millisecond
+)
+
+// consumeAltPaste consumes the v of ESC v, the Windows fast-paste shortcut.
+func consumeAltPaste(reader *bufio.Reader) bool {
+	if reader.Buffered() < 1 {
+		return false
+	}
+	prefix, err := reader.Peek(1)
+	if err != nil || string(prefix) != "v" {
+		return false
+	}
+	_, _ = reader.Discard(1)
+	return true
+}
+
+// consumePasteStart consumes the rest of ESC[200~ after the leading Esc has
+// already been read. The sequence usually arrives in one write, so checking the
+// buffered bytes avoids delaying a lone Esc.
+func consumePasteStart(reader *bufio.Reader) bool {
+	if !waitBuffered(reader, 1) {
+		return false
+	}
+	first, err := reader.Peek(1)
+	if err != nil || first[0] != '[' {
+		return false
+	}
+	if !waitBuffered(reader, len(pasteStart)) {
+		return false
+	}
+	prefix, err := reader.Peek(len(pasteStart))
+	if err != nil || string(prefix) != pasteStart {
+		return false
+	}
+	_, _ = reader.Discard(len(pasteStart))
+	return true
+}
+
+func waitBuffered(reader *bufio.Reader, n int) bool {
+	deadline := time.Now().Add(pasteSequenceWait)
+	for reader.Buffered() < n {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return true
+}
+
+// readPaste reads a bracketed paste body and dispatches it. Empty content is an
+// image-only clipboard paste; text is inserted through the normal input path.
+func (c *console) readPaste(reader *bufio.Reader) {
+	var body strings.Builder
+	for {
+		r, _, err := reader.ReadRune()
+		if err != nil {
+			c.handlePaste(body.String())
+			return
+		}
+		if r == keyEsc && consumePasteEnd(reader) {
+			c.handlePaste(body.String())
+			return
+		}
+		body.WriteRune(r)
+	}
+}
+
+func consumePasteEnd(reader *bufio.Reader) bool {
+	// We are already inside a paste, so waiting for the whole terminator is
+	// safe even when it crosses a buffer boundary.
+	prefix, err := reader.Peek(len(pasteEnd))
+	if err != nil || string(prefix) != pasteEnd {
+		return false
+	}
+	_, _ = reader.Discard(len(pasteEnd))
+	return true
+}
+
+func (c *console) handlePaste(text string) {
+	if text == "" {
+		c.requestPaste()
+		return
+	}
+	c.pasteText(text)
+}
+
+// pasteText inserts text into whichever input owner is active. Unlike normal
+// keystrokes, a paste must not be silently truncated when the 64-rune queue is
+// full, so wait for the consumer to drain it. The timeout only matters when no
+// prompt or turn is reading input.
+//
+// Line breaks fold to spaces: the editor treats Enter as submit, so a multi-line
+// paste would otherwise submit early and orphan the rest of the text.
+func (c *console) pasteText(text string) {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	for _, r := range text {
+		if r == '\n' {
+			r = ' '
+		}
+		if !c.deliverPaste(r) {
+			return
+		}
+	}
+}
+
+func (c *console) deliverPaste(r rune) bool {
+	ch := c.keys
+	if c.prompting.Load() {
+		ch = c.edit
+	}
+	select {
+	case ch <- r:
+		return true
+	case <-time.After(pasteDeliveryTimeout):
+		return false
+	}
+}
+
+// setPasteHandler installs the clipboard reader used for Ctrl+V and image paste.
+func (c *console) setPasteHandler(handler func()) {
+	c.pasteMu.Lock()
+	c.onPaste = handler
+	c.pasteMu.Unlock()
+}
+
+func (c *console) requestPaste() {
+	c.pasteMu.Lock()
+	handler := c.onPaste
+	c.pasteMu.Unlock()
+	if handler == nil {
+		return
+	}
+	// Run every paste off the stdin reader. A prompt can acquire console.mu
+	// between this call and the handler's write, and the handler cannot be
+	// allowed to block the only goroutine that feeds the prompt's editor.
+	go handler()
 }
 
 // deliver routes one raw stdin rune to its owner.
@@ -265,6 +443,9 @@ func (c *console) write(s string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.eraseStatusLocked()
+	if c.prompting.Load() && c.editor != nil && c.editor.notify(s) {
+		return
+	}
 	fmt.Fprint(c.out, s)
 	if s != "" {
 		c.lineStart = strings.HasSuffix(s, "\n")
@@ -318,21 +499,29 @@ func (c *console) drawStatusLocked() {
 // trimmed (on both the TTY and the piped path), so callers can compare it to a
 // command or test it for emptiness.
 func (c *console) prompt(prompt string) (string, error) {
-	c.mu.Lock()
-	// Claim stdin only while holding the lock, and release it before unlocking.
-	// Parallel tool calls can request permission (or questions) at the same
-	// time; without this a waiting prompt would find stdin already handed back
-	// and read from the turn watcher's channel instead of the editor.
+	// Serialize prompts without holding c.mu while the editor waits for input:
+	// console.write must remain available so a clipboard notice can be printed
+	// above the prompt and the prompt redrawn.
+	c.promptMu.Lock()
 	c.prompting.Store(true)
+
+	c.mu.Lock()
+	c.eraseStatusLocked()
+	c.mu.Unlock()
+
 	defer func() {
 		c.prompting.Store(false)
+
+		c.mu.Lock()
 		// The editor wrote directly to the terminal; the next status update
 		// redraws from a clean line.
 		c.statusDrawn = false
 		c.lineStart = true
 		c.mu.Unlock()
+
+		c.promptMu.Unlock()
 	}()
-	c.eraseStatusLocked()
+
 	if c.editor != nil {
 		line, err := c.editor.readLine(prompt)
 		return strings.TrimSpace(line), err

@@ -27,7 +27,9 @@ var (
 	winOleAut32 = windows.NewLazySystemDLL("oleaut32.dll")
 	winUser32   = windows.NewLazySystemDLL("user32.dll")
 	winGdi32    = windows.NewLazySystemDLL("gdi32.dll")
+	winDwmapi   = windows.NewLazySystemDLL("dwmapi.dll")
 	winKernel32 = windows.NewLazySystemDLL("kernel32.dll")
+	winAdvapi32 = windows.NewLazySystemDLL("advapi32.dll")
 
 	procCoInitializeEx            = winOle32.NewProc("CoInitializeEx")
 	procCoCreateInstance          = winOle32.NewProc("CoCreateInstance")
@@ -48,6 +50,7 @@ var (
 	procGetWindowRect             = winUser32.NewProc("GetWindowRect")
 	procShowWindow                = winUser32.NewProc("ShowWindow")
 	procSetForegroundWindow       = winUser32.NewProc("SetForegroundWindow")
+	procDwmGetWindowAttribute     = winDwmapi.NewProc("DwmGetWindowAttribute")
 	procBringWindowToTop          = winUser32.NewProc("BringWindowToTop")
 	procSetActiveWindow           = winUser32.NewProc("SetActiveWindow")
 	procSetFocus                  = winUser32.NewProc("SetFocus")
@@ -82,6 +85,8 @@ var (
 	procOpenProcess               = winKernel32.NewProc("OpenProcess")
 	procQueryFullProcessImageName = winKernel32.NewProc("QueryFullProcessImageNameW")
 	procCloseHandle               = winKernel32.NewProc("CloseHandle")
+	procOpenProcessToken          = winAdvapi32.NewProc("OpenProcessToken")
+	procGetTokenInformation       = winAdvapi32.NewProc("GetTokenInformation")
 )
 
 const (
@@ -115,9 +120,12 @@ const (
 	winGMEMoveable   = 0x0002
 
 	winProcessQueryLimitedInformation = 0x1000
+	winTokenQuery                     = 0x8
+	winTokenIntegrityLevel            = 25
 	winSWRestore                      = 9
 	winGARoot                         = 2
 	winPWRenderFullContent            = 2
+	winDwmwaExtendedFrameBounds       = 9
 	winSrcCopy                        = 0x00CC0020
 	winDIBRGBColors                   = 0
 
@@ -496,19 +504,53 @@ func (b *windowsBackend) Find(ctx context.Context, app string) (*Window, error) 
 	return window, err
 }
 
+// winMinPresentableArea is the smallest accessibility bounding rectangle that
+// counts as a real window. CEF/Chromium hosts expose a proxy helper window with
+// a normal Win32 rectangle but an empty accessibility root (for example
+// WeGame's wegame.exe helper named no_active_wnd), while the composited host
+// that actually owns the pixels (browser.exe) reports its full window size.
+const winMinPresentableArea = 100 * 100
+
+type winCandidate struct {
+	window      winWindow
+	name        string
+	score       int
+	area        int64
+	foreground  bool
+	presentable bool
+}
+
+// winCandidateBetter reports whether a should win over b. A window with a real
+// accessibility rectangle always beats a proxy window, even when the proxy
+// matches the requested name more exactly.
+func winCandidateBetter(a, b winCandidate) bool {
+	if a.presentable != b.presentable {
+		return a.presentable
+	}
+
+	if a.score != b.score {
+		return a.score > b.score
+	}
+
+	if a.foreground != b.foreground {
+		return a.foreground
+	}
+
+	return a.area > b.area
+}
+
 func winFindWindow(app string) *Window {
 	const noMatch = 0
 
 	foreground := winCall(procGetForegroundWindow)
 
 	var (
-		best      winWindow
-		bestName  string
-		bestScore int
+		best    winCandidate
+		bestSet bool
 	)
 
 	for _, candidate := range winEnumerate(0) {
-		if candidate.title == "" {
+		if candidate.title == "" || !winWindowHasArea(candidate.hwnd) {
 			continue
 		}
 
@@ -519,18 +561,82 @@ func winFindWindow(app string) *Window {
 			continue
 		}
 
-		if score > bestScore || (score == bestScore && candidate.hwnd == foreground) {
-			best = candidate
-			bestName = name
-			bestScore = score
+		option := winCandidate{
+			window:     candidate,
+			name:       name,
+			score:      score,
+			area:       winWindowArea(candidate.hwnd),
+			foreground: candidate.hwnd == foreground,
+		}
+		if option.area >= winMinPresentableArea {
+			option.presentable = winWindowUIArea(candidate.hwnd) >= winMinPresentableArea
+		}
+
+		if !bestSet || winCandidateBetter(option, best) {
+			best = option
+			bestSet = true
 		}
 	}
 
-	if bestScore == noMatch {
+	if !bestSet {
 		return nil
 	}
 
-	return &Window{PID: int(best.pid), App: bestName, Title: best.title, handle: best.hwnd}
+	// A CEF host often owns the visible window (for example WeGame is hosted by
+	// browser.exe), while the requested process has a zero-sized helper window.
+	// Report the caller's name so a --computer-allow list that names the requested
+	// app still matches. Only do this for a strong match (process/path/exact
+	// title); a weak title-substring hit keeps the resolved process name so the
+	// allow list still gates on the real executable.
+	identity := app
+	if best.score < 2 {
+		identity = best.name
+	}
+
+	return &Window{PID: int(best.window.pid), App: identity, Title: best.window.title, handle: best.window.hwnd}
+}
+
+func winWindowHasArea(hwnd uintptr) bool {
+	return winWindowArea(hwnd) > 0
+}
+
+func winWindowArea(hwnd uintptr) int64 {
+	var rect winRect
+	if winCall(procGetWindowRect, hwnd, uintptr(unsafe.Pointer(&rect))) == 0 {
+		return 0
+	}
+
+	if rect.Right <= rect.Left || rect.Bottom <= rect.Top {
+		return 0
+	}
+
+	return int64(rect.Right-rect.Left) * int64(rect.Bottom-rect.Top)
+}
+
+// winWindowUIArea returns the accessibility bounding rectangle area for a window
+// root, or 0 when UIA reports no usable rectangle. GetWindowRect cannot tell a
+// composited window from a proxy helper: both can report a normal rectangle even
+// though only the composited window has content and a real UIA root.
+func winWindowUIArea(hwnd uintptr) int64 {
+	if winAutomation == 0 || winCache == 0 {
+		return 0
+	}
+
+	var root uintptr
+
+	hr := winComCall(winAutomation, winAutomationElementFromHandleCache,
+		hwnd, winCache, uintptr(unsafe.Pointer(&root)))
+	if winFailed(hr) || root == 0 {
+		return 0
+	}
+	defer winRelease(root)
+
+	bounds := winCachedBounds(root)
+	if bounds.W <= 0 || bounds.H <= 0 {
+		return 0
+	}
+
+	return int64(bounds.W * bounds.H)
 }
 
 func winMatchScore(app, name, path, title string) int {
@@ -619,9 +725,7 @@ func (b *windowsBackend) activate(ctx context.Context, window *Window) error {
 			return nil
 		}
 
-		if (func() bool { r := winCall(procIsIconic, hwnd); return r != 0 })() {
-			winCall(procShowWindow, hwnd, winSWRestore)
-		}
+		winRestoreVisible(hwnd)
 
 		if winIsForeground(expected, hwnd) {
 			return commit()
@@ -713,6 +817,10 @@ func (b *windowsBackend) Snapshot(ctx context.Context, w *Window, opts ScanOptio
 			return ErrNoWindow
 		}
 
+		// A minimized or parked window reports a 0x0 accessibility root; restore
+		// it so the scene carries a real frame instead of a bogus empty window.
+		winRestoreVisible(hwnd)
+
 		appName := winAppName(pid, winWindowTitle(hwnd))
 
 		var root uintptr
@@ -733,6 +841,23 @@ func (b *windowsBackend) Snapshot(ctx context.Context, w *Window, opts ScanOptio
 		}
 
 		rootNode := b.scanLocked(ctx, root, budget)
+
+		if rootNode.Bounds.W <= 0 || rootNode.Bounds.H <= 0 {
+			// Accessibility can report an empty root rectangle (vision-only CEF
+			// hosts, or a window that is still minimized). Fall back to the real
+			// window rectangle so the caller sees the frame instead of 0x0.
+			rect, ok := winWindowRect(hwnd)
+			if !ok || rect.Left <= -30000 || rect.Top <= -30000 || rect.Right <= rect.Left || rect.Bottom <= rect.Top {
+				return ErrNoWindow
+			}
+
+			rootNode.Bounds = Rect{
+				X: float64(rect.Left),
+				Y: float64(rect.Top),
+				W: float64(rect.Right - rect.Left),
+				H: float64(rect.Bottom - rect.Top),
+			}
+		}
 
 		scene = &Scene{
 			App:    appName,
@@ -1324,6 +1449,10 @@ func (b *windowsBackend) Perform(ctx context.Context, ref, action string, args m
 			return err
 		}
 
+		if err := winElevationBlocked(b.pid); err != nil {
+			return err
+		}
+
 		el := b.refs[ref]
 		if el == 0 {
 			return fmt.Errorf("%w: %s", ErrElementNotFound, ref)
@@ -1715,6 +1844,10 @@ func (b *windowsBackend) synthesizeWindow(ctx context.Context, window *Window, e
 			}
 		}
 
+		if err := winElevationBlocked(expected); err != nil {
+			return err
+		}
+
 		switch event.Kind {
 		case "click":
 			switch strings.ToLower(event.Button) {
@@ -1795,6 +1928,95 @@ func winWindowPID(hwnd uintptr) uint32 {
 	winCall(procGetWindowThreadProcessID, hwnd, uintptr(unsafe.Pointer(&pid)))
 
 	return pid
+}
+
+// winTokenIntegrityRID reads the integrity level RID from a process token
+// (TokenIntegrityLevel). The buffer is TOKEN_MANDATORY_LABEL: a PSID followed by
+// attributes; the RID is the SID's last sub-authority.
+func winTokenIntegrityRID(token uintptr) (uint32, bool) {
+	type mandatoryLabel struct {
+		sid        unsafe.Pointer
+		attributes uint32
+	}
+
+	var (
+		buffer [256]byte
+		needed uint32
+	)
+
+	ok := winCall(procGetTokenInformation, token, winTokenIntegrityLevel,
+		uintptr(unsafe.Pointer(&buffer[0])), uintptr(len(buffer)), uintptr(unsafe.Pointer(&needed)))
+	if ok == 0 {
+		return 0, false
+	}
+
+	label := (*mandatoryLabel)(unsafe.Pointer(&buffer[0]))
+	if label.sid == nil {
+		return 0, false
+	}
+
+	count := *(*uint8)(unsafe.Add(label.sid, 1))
+	if count == 0 {
+		return 0, false
+	}
+
+	return *(*uint32)(unsafe.Add(label.sid, 8+uintptr(count-1)*4)), true
+}
+
+// winIntegrityRID returns the integrity level of a process, or false when the
+// token cannot be read (for example a protected process).
+func winIntegrityRID(pid uint32) (uint32, bool) {
+	handle := winCall(procOpenProcess, winProcessQueryLimitedInformation, 0, uintptr(pid))
+	if handle == 0 {
+		return 0, false
+	}
+	defer winCall(procCloseHandle, handle)
+
+	var token uintptr
+	if winCall(procOpenProcessToken, handle, winTokenQuery, uintptr(unsafe.Pointer(&token))) == 0 {
+		return 0, false
+	}
+	defer winCall(procCloseHandle, token)
+
+	return winTokenIntegrityRID(token)
+}
+
+// winCurrentIntegrityRID returns this process's integrity level. GetCurrentProcess
+// returns the pseudo-handle (HANDLE)-1.
+func winCurrentIntegrityRID() (uint32, bool) {
+	var token uintptr
+	if winCall(procOpenProcessToken, ^uintptr(0), winTokenQuery, uintptr(unsafe.Pointer(&token))) == 0 {
+		return 0, false
+	}
+	defer winCall(procCloseHandle, token)
+
+	return winTokenIntegrityRID(token)
+}
+
+// winElevationBlocked reports ErrNeedsElevation when the target process runs at a
+// higher integrity level than this one: Windows UIPI then silently drops
+// SendInput/SetCursorPos, so clicks and keys would have no effect.
+func winElevationBlocked(pid uint32) error {
+	if pid == 0 {
+		return nil
+	}
+
+	target, ok := winIntegrityRID(pid)
+	if !ok {
+		return nil
+	}
+
+	current, ok := winCurrentIntegrityRID()
+	if !ok {
+		return nil
+	}
+
+	if target > current {
+		return fmt.Errorf("%w (target pid %d is %#x, this process is %#x)",
+			ErrNeedsElevation, pid, target, current)
+	}
+
+	return nil
 }
 
 func winWindowTitle(hwnd uintptr) string {
@@ -2456,8 +2678,12 @@ func winCapture(w *Window) ([]byte, *Rect, error) {
 		return nil, nil, fmt.Errorf("computer: no capturable window")
 	}
 
-	var rect winRect
-	if ok := winCall(procGetWindowRect, hwnd, uintptr(unsafe.Pointer(&rect))); ok == 0 {
+	if !winRestoreVisible(hwnd) {
+		return nil, nil, ErrCaptureBlank
+	}
+
+	rect, ok := winWindowRect(hwnd)
+	if !ok || rect.Left <= -30000 || rect.Top <= -30000 {
 		return nil, nil, fmt.Errorf("computer: window bounds unavailable")
 	}
 
@@ -2507,12 +2733,31 @@ func winCapture(w *Window) ([]byte, *Rect, error) {
 
 	pixels := unsafe.Slice((*byte)(winPointer(bitsPtr)), width*height*4)
 
-	drawn := winCall(procPrintWindow, hwnd, memDC, winPWRenderFullContent) != 0
-	if !drawn || winPixelsBlank(pixels) {
-		winBlitFallback(memDC, screenDC, hwnd, rect, width, height)
+	foreground := false
+	if pid := winWindowPID(hwnd); pid != 0 && winIsForeground(pid, hwnd) {
+		foreground = true
+	}
+
+	if foreground {
+		// When the target really is frontmost, the screen bits are exactly what
+		// the user sees. PrintWindow can return a stale or partially composited
+		// frame for CEF/DirectComposition windows even while they are foreground,
+		// so the screen capture is authoritative in that case.
+		winDesktopBlit(memDC, screenDC, rect, width, height)
+	}
+
+	if !foreground || winPixelsBlank(pixels) {
+		drawn := winCall(procPrintWindow, hwnd, memDC, winPWRenderFullContent) != 0
+		if !drawn || winPixelsBlank(pixels) {
+			winWindowBlit(memDC, hwnd, width, height)
+		}
 	}
 
 	winCall(procSelectObject, memDC, old)
+
+	if winPixelsBlank(pixels) {
+		return nil, nil, ErrCaptureBlank
+	}
 
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
 
@@ -2546,18 +2791,71 @@ func winPixelsBlank(pixels []byte) bool {
 	return true
 }
 
-func winBlitFallback(memDC, screenDC, hwnd uintptr, rect winRect, width, height int) {
-	windowDC := winCall(procGetWindowDC, hwnd)
-	if windowDC != 0 {
-		winCall(procBitBlt, memDC, 0, 0, uintptr(width), uintptr(height),
-			windowDC, 0, 0, winSrcCopy)
-		winCall(procReleaseDC, hwnd, windowDC)
-
-		return
-	}
-
+// winDesktopBlit copies the on-screen pixels for a window rectangle. It is only
+// used when the target is frontmost, so the bits are the target and not whatever
+// covers it.
+func winDesktopBlit(memDC, screenDC uintptr, rect winRect, width, height int) {
 	winCall(procBitBlt, memDC, 0, 0, uintptr(width), uintptr(height),
 		screenDC, uintptr(rect.Left), uintptr(rect.Top), winSrcCopy)
+}
+
+func winWindowBlit(memDC, hwnd uintptr, width, height int) {
+	windowDC := winCall(procGetWindowDC, hwnd)
+	if windowDC == 0 {
+		return
+	}
+	defer winCall(procReleaseDC, hwnd, windowDC)
+
+	winCall(procBitBlt, memDC, 0, 0, uintptr(width), uintptr(height),
+		windowDC, 0, 0, winSrcCopy)
+}
+
+// winWindowRect returns the visible screen rectangle. GetWindowRect includes the
+// invisible DWM resize border on Windows 10/11, which shifts a screen capture and
+// the pixel-to-point mapping; the DWM extended frame bounds match the pixels.
+func winWindowRect(hwnd uintptr) (winRect, bool) {
+	var rect winRect
+
+	hr := winCall(procDwmGetWindowAttribute, hwnd,
+		uintptr(winDwmwaExtendedFrameBounds), uintptr(unsafe.Pointer(&rect)), unsafe.Sizeof(rect))
+	if int32(hr) >= 0 && rect.Right > rect.Left && rect.Bottom > rect.Top {
+		return rect, true
+	}
+
+	if winCall(procGetWindowRect, hwnd, uintptr(unsafe.Pointer(&rect))) == 0 {
+		return winRect{}, false
+	}
+
+	if rect.Right <= rect.Left || rect.Bottom <= rect.Top {
+		return winRect{}, false
+	}
+
+	return rect, true
+}
+
+// winRestoreVisible restores a minimized (or parked off-screen) window and
+// reports whether it now has a real on-screen rectangle. A minimized window
+// renders no content and parks around (-32000,-32000), which otherwise shows up
+// as a blank capture or a 0x0 scene.
+func winRestoreVisible(hwnd uintptr) bool {
+	if winCall(procIsIconic, hwnd) != 0 {
+		winCall(procShowWindow, hwnd, winSWRestore)
+	}
+
+	var rect winRect
+
+	for attempt := 0; attempt < 25; attempt++ {
+		if winCall(procGetWindowRect, hwnd, uintptr(unsafe.Pointer(&rect))) != 0 &&
+			winCall(procIsIconic, hwnd) == 0 &&
+			rect.Left > -30000 && rect.Top > -30000 &&
+			rect.Right > rect.Left && rect.Bottom > rect.Top {
+			return true
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	return false
 }
 
 type windowsBitmapInfoHeader struct {
