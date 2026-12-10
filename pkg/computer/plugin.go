@@ -18,6 +18,10 @@ const SystemPrompt = `When a task involves controlling a GUI app, prefer the com
 - computer_screenshot / computer_ocr
 - computer_act / computer_click_at (button=right) / computer_context_menu / computer_drag_at /
   computer_scroll_at / computer_key / computer_type
+- computer_do_steps batches computer_act actions plus waits (with expectations) in one call; prefer it
+  for a known multi-step sequence so you do not need a turn per action
+- computer_screens lists learned screens; pass current=true to recognize the current one
+- computer_evidence returns deduplicated, redacted observations with sources
 - computer_slider_solve / computer_pick_icons auto-detect captchas; call them with no geometry first
 Do not fall back to osascript, screencapture, PowerShell SendKeys, AutoHotkey, xdotool,
 wmctrl, or ad-hoc scripts unless the tools fail.

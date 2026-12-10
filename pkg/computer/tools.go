@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ const (
 	observeTimeout    = 15 * time.Second
 	actTimeout        = 30 * time.Second
 	screenshotTimeout = 15 * time.Second
+	readTimeout       = 90 * time.Second
 )
 
 // PermissionAction is the permission action GUI-changing tools require, so a
@@ -33,15 +35,19 @@ func readTool(tool agent.Tool) agent.Tool {
 
 // Tools returns the agent-facing computer tools bound to c.
 func (c *Controller) Tools() []agent.Tool {
-	return []agent.Tool{
+	tools := []agent.Tool{
 		c.observeTool(),
 		c.findTool(),
+		c.findTextTool(),
 		c.elementAtTool(),
 		c.activateTool(),
 		c.launchTool(),
 		c.ocrTool(),
+		c.readTool(),
 		c.actTool(),
+		c.clickTextTool(),
 		c.clickAtTool(),
+		c.doStepsTool(),
 		c.contextMenuTool(),
 		c.dragAtTool(),
 		c.scrollAtTool(),
@@ -51,11 +57,44 @@ func (c *Controller) Tools() []agent.Tool {
 		c.typeTool(),
 		c.waitTool(),
 		c.screenshotTool(),
+		c.zoomTool(),
+		c.screensTool(),
+		c.evidenceTool(),
 		c.routesTool(),
 		c.runRouteTool(),
 		c.repairTool(),
 		c.profileTool(),
 	}
+
+	for i := range tools {
+		tools[i].Meta = computerToolMeta(tools[i].Name)
+	}
+
+	return tools
+}
+
+// computerToolMeta is the host-facing metadata for one computer tool.
+func computerToolMeta(name string) agent.ToolMeta {
+	meta := agent.ToolMeta{Concurrency: "serial"}
+
+	switch name {
+	case "computer_observe":
+		meta.Risk = "read"
+		meta.Entry = true
+	case "computer_find", "computer_element_at", "computer_ocr", "computer_read", "computer_screenshot", "computer_zoom",
+		"computer_find_text", "computer_screens", "computer_evidence", "computer_wait_for", "computer_routes", "computer_profile":
+		meta.Risk = "read"
+	case "computer_act":
+		meta.Risk = "write"
+		meta.Batchable = true
+	case "computer_click_text":
+		meta.Risk = "write"
+		meta.Batchable = true
+	default:
+		meta.Risk = "write"
+	}
+
+	return meta
 }
 
 // define builds a typed tool while keeping the handler's context, which
@@ -172,7 +211,7 @@ type elementAtInput struct {
 func (c *Controller) elementAtTool() agent.Tool {
 	return readTool(define("computer_element_at",
 		"Resolve a global screen point (points) to the element under it; returns a ref usable with computer_act. "+
-			"Use computer_screenshot's window/scale to convert image pixels to points.",
+			"Use computer_screenshot's view.scale to convert image pixels to points.",
 		func(ctx context.Context, in elementAtInput) (*Node, error) {
 			ctx, cancel := bounded(ctx, observeTimeout)
 			defer cancel()
@@ -225,8 +264,9 @@ type ocrOutput struct {
 
 func (c *Controller) ocrTool() agent.Tool {
 	return readTool(define("computer_ocr",
-		"OCR the target window and return text candidates with global points and accessible refs. "+
-			"Use it when the accessibility tree is thin (inputMode vision/hybrid).",
+		"Run local OCR and return text candidates each with a global point and, when possible, an accessibility "+
+			"ref. Use it when you need text together with click coordinates or refs; for plain reading prefer "+
+			"computer_read.",
 		func(ctx context.Context, in ocrInput) (ocrOutput, error) {
 			ocrCtx, cancel := bounded(ctx, observeTimeout)
 			candidates, err := c.OCR(ocrCtx, in.Limit)
@@ -250,6 +290,178 @@ func (c *Controller) ocrTool() agent.Tool {
 
 			return out, nil
 		}))
+}
+
+type findTextInput struct {
+	Query string `json:"query" jsonschema:"Visible text to find (case-insensitive substring)."`
+	Limit int    `json:"limit,omitempty" jsonschema:"Maximum OCR candidates to scan; defaults 30."`
+}
+
+type findTextOutput struct {
+	Matches []Candidate `json:"matches"`
+}
+
+func (c *Controller) findTextTool() agent.Tool {
+	return readTool(define("computer_find_text",
+		"Find visible text on the target (OCR, or the accessibility tree when OCR is unavailable) and return "+
+			"matches with a global point and rect. Use it to locate a label such as 机+酒, then click its point "+
+			"with computer_click_at or use computer_click_text. Prefer this over reading a downscaled screenshot.",
+		func(ctx context.Context, in findTextInput) (findTextOutput, error) {
+			ctx, cancel := bounded(ctx, readTimeout)
+			defer cancel()
+
+			matches, err := c.locateText(ctx, in.Query, in.Limit)
+
+			return findTextOutput{Matches: matches}, err
+		}))
+}
+
+type clickTextInput struct {
+	Query  string `json:"query" jsonschema:"Visible text to click (case-insensitive substring)."`
+	Button string `json:"button,omitempty" jsonschema:"Mouse button: left (default), right or middle."`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum OCR candidates to scan; defaults 30."`
+	Goal   string `json:"goal,omitempty" jsonschema:"Optional goal label; verified actions form a route."`
+}
+
+type clickTextOutput struct {
+	OK            bool    `json:"ok"`
+	Text          string  `json:"text"`
+	Point         Point   `json:"point"`
+	Ref           string  `json:"ref,omitempty"`
+	Changed       *bool   `json:"changed,omitempty"`
+	ChangeRatio   float64 `json:"changeRatio,omitempty"`
+	WindowChanged bool    `json:"windowChanged,omitempty"`
+	ActiveTitle   string  `json:"activeTitle,omitempty"`
+}
+
+func (c *Controller) clickTextTool() agent.Tool {
+	tool := define("computer_click_text",
+		"Find visible text (OCR, or the accessibility tree when OCR is unavailable) and click its center "+
+			"directly, with no screenshot reading or manual coordinates. If the match carries an accessibility "+
+			"ref it presses that element; otherwise it clicks the OCR point. Returns the matched text, point and "+
+			"changed/changeRatio.",
+		func(ctx context.Context, in clickTextInput) (clickTextOutput, error) {
+			ctx, cancel := bounded(ctx, readTimeout)
+			defer cancel()
+
+			matches, err := c.locateText(ctx, in.Query, in.Limit)
+			if err != nil {
+				return clickTextOutput{}, err
+			}
+			if len(matches) == 0 {
+				return clickTextOutput{}, fmt.Errorf("%w: %q", ErrElementNotFound, in.Query)
+			}
+
+			best := matches[0]
+			if best.Ref == "" && (best.Rect.W <= 0 || best.Rect.H <= 0) {
+				return clickTextOutput{}, fmt.Errorf("computer: %q matched text without coordinates; use a box-capable OCR provider or click by image coordinates", in.Query)
+			}
+
+			previous := c.lastScreenshot()
+			goal := strings.TrimSpace(in.Goal)
+			out := clickTextOutput{OK: true, Text: best.Text, Point: best.Point, Ref: best.Ref}
+
+			if best.Ref != "" {
+				if _, err := c.ActWithGoal(ctx, best.Ref, "press", nil, goal); err != nil {
+					return clickTextOutput{}, err
+				}
+
+				return out, nil
+			}
+
+			event := SyntheticEvent{Kind: "click", Button: in.Button, X: best.Point.X, Y: best.Point.Y}
+			before := c.Target()
+			if err := c.SynthesizeWithGoal(ctx, event, goal); err != nil {
+				return clickTextOutput{}, err
+			}
+			out.WindowChanged, out.ActiveTitle, out.Changed, out.ChangeRatio = c.adoptAfterVisualChange(ctx, before, previous)
+
+			return out, nil
+		})
+	tool.Permission = PermissionAction
+
+	return tool
+}
+
+// locateText finds visible text via OCR, or via the accessibility tree when OCR
+// is not configured, ranked by match quality then confidence.
+func (c *Controller) locateText(ctx context.Context, query string, limit int) ([]Candidate, error) {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return nil, errors.New("computer: find_text needs a query")
+	}
+
+	var matches []Candidate
+	if recognizer := c.localizerRecognizer(); recognizer != nil {
+		candidates, err := c.ocrWith(ctx, recognizer, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, candidate := range candidates {
+			if textMatchScore(candidate.Text, q) > 0 {
+				matches = append(matches, candidate)
+			}
+		}
+	} else {
+		nodes, err := c.Find(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		for _, node := range nodes {
+			matches = append(matches, Candidate{
+				Text:  node.Name,
+				Rect:  node.Bounds,
+				Point: Point{X: int(node.Bounds.X + node.Bounds.W/2), Y: int(node.Bounds.Y + node.Bounds.H/2)},
+				Ref:   node.ID,
+				Role:  node.Role,
+				Name:  node.Name,
+			})
+		}
+	}
+
+	sort.SliceStable(matches, func(i, j int) bool {
+		si := textMatchScore(matches[i].Text, q)
+		sj := textMatchScore(matches[j].Text, q)
+		if si != sj {
+			return si > sj
+		}
+
+		return matches[i].Confidence > matches[j].Confidence
+	})
+
+	if len(matches) == 0 && c.grounder != nil {
+		if point, err := c.GroundTarget(ctx, q); err == nil {
+			return []Candidate{{
+				Text:  q,
+				Name:  q,
+				Role:  "grounded",
+				Point: point,
+				Rect:  Rect{X: float64(point.X - 4), Y: float64(point.Y - 4), W: 8, H: 8},
+			}}, nil
+		}
+	}
+
+	return matches, nil
+}
+
+// textMatchScore ranks a candidate against a query: exact > prefix > substring.
+func textMatchScore(text, query string) int {
+	t := strings.ToLower(strings.TrimSpace(text))
+	q := strings.ToLower(strings.TrimSpace(query))
+	if t == "" || q == "" {
+		return 0
+	}
+
+	switch {
+	case t == q:
+		return 3
+	case strings.HasPrefix(t, q):
+		return 2
+	case strings.Contains(t, q):
+		return 1
+	default:
+		return 0
+	}
 }
 
 type actInput struct {
@@ -302,19 +514,21 @@ func validateAction(action string) error {
 type clickAtInput struct {
 	X      *int   `json:"x,omitempty" jsonschema:"Global screen x in points; pass with y, or use imageX/imageY instead."`
 	Y      *int   `json:"y,omitempty" jsonschema:"Global screen y in points; pass with x, or use imageX/imageY instead."`
-	ImageX *int   `json:"imageX,omitempty" jsonschema:"x in the last computer_screenshot image; mapped through its window/scale."`
-	ImageY *int   `json:"imageY,omitempty" jsonschema:"y in the last computer_screenshot image; mapped through its window/scale."`
+	ImageX *int   `json:"imageX,omitempty" jsonschema:"x in the last computer_screenshot image; mapped through its view.scale."`
+	ImageY *int   `json:"imageY,omitempty" jsonschema:"y in the last computer_screenshot image; mapped through its view.scale."`
 	Button string `json:"button,omitempty" jsonschema:"Mouse button: left (default), right or middle."`
 	Goal   string `json:"goal,omitempty" jsonschema:"Optional goal; same-goal actions form a route."`
 }
 
 type syntheticOutput struct {
-	OK          bool    `json:"ok"`
-	Status      string  `json:"status,omitempty"`
-	Message     string  `json:"message,omitempty"`
-	Hint        string  `json:"hint,omitempty"`
-	Changed     *bool   `json:"changed,omitempty"`
-	ChangeRatio float64 `json:"changeRatio,omitempty"`
+	OK            bool    `json:"ok"`
+	Status        string  `json:"status,omitempty"`
+	Message       string  `json:"message,omitempty"`
+	Hint          string  `json:"hint,omitempty"`
+	Changed       *bool   `json:"changed,omitempty"`
+	ChangeRatio   float64 `json:"changeRatio,omitempty"`
+	WindowChanged bool    `json:"windowChanged,omitempty"`
+	ActiveTitle   string  `json:"activeTitle,omitempty"`
 }
 
 func (c *Controller) clickAtTool() agent.Tool {
@@ -365,14 +579,15 @@ func (c *Controller) clickAtTool() agent.Tool {
 			}
 
 			previous := c.lastScreenshot()
+			before := c.Target()
 
 			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{
 				Kind: "click", Button: button, X: x, Y: y,
 			}, in.Goal)
 
 			output := syntheticOutput{OK: err == nil}
-			if err == nil && previous != nil {
-				output.Changed, output.ChangeRatio = c.visualChanged(ctx, previous)
+			if err == nil {
+				output.WindowChanged, output.ActiveTitle, output.Changed, output.ChangeRatio = c.adoptAfterVisualChange(ctx, before, previous)
 			}
 
 			return output, err
@@ -401,6 +616,7 @@ func (c *Controller) dragAtTool() agent.Tool {
 			defer cancel()
 
 			hadCaptcha := c.captchaVisible(ctx)
+			before := c.Target()
 
 			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{
 				Kind:   "drag",
@@ -443,7 +659,13 @@ func (c *Controller) dragAtTool() agent.Tool {
 					in.FromX, in.FromY, in.ToX, in.ToY, steps, millis, hint)
 			}
 
-			return syntheticOutput{OK: true, Status: status, Message: message, Hint: hint}, nil
+			windowChanged := c.AdoptActiveWindow(ctx, before)
+			title := ""
+			if target := c.Target(); target != nil {
+				title = target.Title
+			}
+
+			return syntheticOutput{OK: true, Status: status, Message: message, Hint: hint, WindowChanged: windowChanged, ActiveTitle: title}, nil
 		})
 	tool.Permission = PermissionAction
 
@@ -827,15 +1049,24 @@ type scrollAtInput struct {
 
 func (c *Controller) scrollAtTool() agent.Tool {
 	tool := define("computer_scroll_at",
-		"Scroll at a global screen point. The target is activated automatically when it lost focus.",
+		"Scroll at a global screen point. The target is activated automatically when it lost focus. "+
+			"After scrolling it reports changed/changeRatio: changed=false means the screen did not move, "+
+			"so the scroll had no visible effect.",
 		func(ctx context.Context, in scrollAtInput) (syntheticOutput, error) {
 			ctx, cancel := bounded(ctx, actTimeout)
 			defer cancel()
 
+			previous := c.lastScreenshot()
+			before := c.Target()
 			err := c.SynthesizeWithGoal(ctx,
 				SyntheticEvent{Kind: "scroll", X: in.X, Y: in.Y, Delta: in.Delta, DeltaX: in.DeltaX}, in.Goal)
 
-			return syntheticOutput{OK: err == nil}, err
+			output := syntheticOutput{OK: err == nil}
+			if err == nil {
+				output.WindowChanged, output.ActiveTitle, output.Changed, output.ChangeRatio = c.adoptAfterVisualChange(ctx, before, previous)
+			}
+
+			return output, err
 		})
 	tool.Permission = PermissionAction
 
@@ -857,11 +1088,12 @@ func (c *Controller) keyTool() agent.Tool {
 			defer cancel()
 
 			previous := c.lastScreenshot()
+			before := c.Target()
 			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{Kind: "key", Combo: in.Combo}, in.Goal)
 
 			output := syntheticOutput{OK: err == nil}
-			if err == nil && previous != nil {
-				output.Changed, output.ChangeRatio = c.visualChanged(ctx, previous)
+			if err == nil {
+				output.WindowChanged, output.ActiveTitle, output.Changed, output.ChangeRatio = c.adoptAfterVisualChange(ctx, before, previous)
 			}
 
 			return output, err
@@ -879,14 +1111,22 @@ type typeInput struct {
 func (c *Controller) typeTool() agent.Tool {
 	tool := define("computer_type",
 		"Paste text into the focused field (clipboard + cmd+v). The target is activated automatically when it "+
-			"lost focus.",
+			"lost focus. After pasting it reports changed/changeRatio: changed=false means the screen did not "+
+			"change, so the text did not land.",
 		func(ctx context.Context, in typeInput) (syntheticOutput, error) {
 			ctx, cancel := bounded(ctx, actTimeout)
 			defer cancel()
 
+			previous := c.lastScreenshot()
+			before := c.Target()
 			err := c.SynthesizeWithGoal(ctx, SyntheticEvent{Kind: "paste", Text: in.Text}, in.Goal)
 
-			return syntheticOutput{OK: err == nil}, err
+			output := syntheticOutput{OK: err == nil}
+			if err == nil {
+				output.WindowChanged, output.ActiveTitle, output.Changed, output.ChangeRatio = c.adoptAfterVisualChange(ctx, before, previous)
+			}
+
+			return output, err
 		})
 	tool.Permission = PermissionAction
 
@@ -1019,23 +1259,133 @@ func (c *Controller) repairTool() agent.Tool {
 }
 
 type screenshotInput struct {
-	Display bool `json:"display,omitempty" jsonschema:"Show this screenshot to the user; use it for QR codes or other visuals the user must see."`
+	Display bool              `json:"display,omitempty" jsonschema:"Show this screenshot to the user; use it for QR codes or other visuals the user must see."`
+	Region  *screenshotRegion `json:"region,omitempty" jsonschema:"Optional zoom: crop this region (x/y/w/h in the last screenshot view pixels) for a readable close-up."`
 }
 
 func (c *Controller) screenshotTool() agent.Tool {
 	return readTool(define("computer_screenshot",
-		"Capture the target window. The target is activated first, so the image reflects that app rather "+
-			"than whatever currently covers it. The delivered image is a downscaled JPEG with a labeled "+
-			"coordinate grid (lines every 200px, labels every 400px); read the target's pixel off the grid "+
-			"and pass it as imageX/imageY to computer_click_at (the SDK maps it back automatically). If the "+
-			"result reports the image was omitted, read the returned path instead.",
+		"Return a SCREENSHOT IMAGE of the target window (downscaled JPEG with a labeled pixel grid) so you can "+
+			"LOOK AT it. Use it only for layout, icons, or controls with no readable text, and for visual "+
+			"verification; for text content use computer_read (returns text, no image). Read a control's pixel off "+
+			"the grid and pass imageX/imageY to computer_click_at. If small labels are unclear, pass region to zoom; "+
+			"if the result says the image was omitted, read the returned path.",
 		func(ctx context.Context, in screenshotInput) (ScreenshotResult, error) {
 			ctx, cancel := bounded(ctx, screenshotTimeout)
 			defer cancel()
 
-			result, err := c.Screenshot(ctx)
+			var (
+				result ScreenshotResult
+				err    error
+			)
+			if in.Region != nil {
+				result, err = c.ScreenshotRegion(ctx, *in.Region)
+			} else {
+				result, err = c.Screenshot(ctx)
+			}
 			result.UserVisible = in.Display
 
 			return result, err
+		}))
+}
+
+type zoomInput struct {
+	X float64 `json:"x" jsonschema:"Global screen x of the rectangle."`
+	Y float64 `json:"y" jsonschema:"Global screen y of the rectangle."`
+	W float64 `json:"w" jsonschema:"Rectangle width in points."`
+	H float64 `json:"h" jsonschema:"Rectangle height in points."`
+}
+
+func (c *Controller) zoomTool() agent.Tool {
+	return readTool(define("computer_zoom",
+		"Return a cropped IMAGE of a global screen rectangle (for example a computer_find_text rect) at readable "+
+			"resolution, for small or stylized text and icons. The crop becomes the new imageX/imageY reference.",
+		func(ctx context.Context, in zoomInput) (ScreenshotResult, error) {
+			ctx, cancel := bounded(ctx, screenshotTimeout)
+			defer cancel()
+
+			return c.ScreenshotRect(ctx, Rect{X: in.X, Y: in.Y, W: in.W, H: in.H})
+		}))
+}
+
+type readScreenInput struct {
+	Instruction string `json:"instruction,omitempty" jsonschema:"Optional focus, for example 'read the article body' or 'summarize the visible options'."`
+}
+
+type readScreenOutput struct {
+	Text   string `json:"text"`
+	App    string `json:"app,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Source string `json:"source,omitempty"`
+}
+
+func (c *Controller) readTool() agent.Tool {
+	return readTool(define("computer_read",
+		"Return the VISIBLE TEXT of the target window (text only; no image is sent to you). It captures the window "+
+			"internally, runs fast OCR first and falls back to the vision reader. This is the default way to READ "+
+			"content: articles, lists, forms, dialogs. It reads only the current viewport: scroll, then call it "+
+			"again for more; if the page has a URL, webfetch it for the whole text. Do not call computer_screenshot "+
+			"just to read text.",
+		func(ctx context.Context, in readScreenInput) (readScreenOutput, error) {
+			ctx, cancel := bounded(ctx, readTimeout)
+			defer cancel()
+
+			text, app, title, source, err := c.ReadTarget(ctx, in.Instruction)
+
+			return readScreenOutput{Text: text, App: app, Title: title, Source: source}, err
+		}))
+}
+
+type screensInput struct {
+	App     string `json:"app,omitempty" jsonschema:"App name; empty lists every app."`
+	Current bool   `json:"current,omitempty" jsonschema:"Also recognize the current screen among the known screens."`
+}
+
+type screensOutput struct {
+	Screens []Screen `json:"screens"`
+	Current *Screen  `json:"current,omitempty"`
+}
+
+func (c *Controller) screensTool() agent.Tool {
+	return readTool(define("computer_screens",
+		"List learned screens for an app from the screen map (read-only; empty until a screen-map "+
+			"directory is configured). Pass current=true to also recognize the current screen; an "+
+			"unknown screen is reported with no current match.",
+		func(ctx context.Context, in screensInput) (screensOutput, error) {
+			out := screensOutput{Screens: c.Screens(in.App)}
+
+			if in.Current {
+				screen, ok, err := c.CurrentScreen(ctx)
+				if err != nil {
+					return screensOutput{}, err
+				}
+
+				if ok {
+					out.Current = &screen
+				}
+			}
+
+			return out, nil
+		}))
+}
+
+type evidenceOutput struct {
+	Text    string         `json:"text"`
+	Sources map[string]int `json:"sources,omitempty"`
+	Count   int            `json:"count"`
+}
+
+func (c *Controller) evidenceTool() agent.Tool {
+	return readTool(define("computer_evidence",
+		"Return the bounded evidence ledger: deduplicated, secret-redacted observations with their "+
+			"sources. Use it to ground a final answer in what was actually observed.",
+		func(ctx context.Context, _ struct{}) (evidenceOutput, error) {
+			items := c.ledger.Items()
+
+			return evidenceOutput{
+				Text:    c.ledger.Text(),
+				Sources: c.ledger.Sources(),
+				Count:   len(items),
+			}, nil
 		}))
 }

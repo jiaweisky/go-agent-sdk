@@ -165,6 +165,7 @@ var helpCommands = []helpEntry{
 	{"/tool [add|remove <name>]", "list or manage runtime tools"},
 	{"/computer [status|allow <app>|reset|inspect|history|routes|repair|profile]",
 		"control desktop tools (requires --computer)"},
+	{"/replay [goal]", "list routes for the target app, or replay the route for goal"},
 	{"/tool-output [cleanup]", "report or prune spilled tool output"},
 	{"/attach <path> | clear", "attach an image to the next message"},
 	{"/paste", "attach the clipboard image or paste clipboard text"},

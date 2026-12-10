@@ -34,6 +34,7 @@ type Scene struct {
 	App         string            `json:"app"`
 	BundleID    string            `json:"bundleId,omitempty"`
 	Window      string            `json:"window,omitempty"`
+	URL         string            `json:"url,omitempty"`
 	InputMode   string            `json:"inputMode"`
 	Fingerprint string            `json:"fingerprint,omitempty"`
 	Truncated   bool              `json:"truncated,omitempty"`

@@ -100,6 +100,7 @@ func NewManager(cfg config.Config) (*Manager, error) {
 		manager.base.Allow = append([]string(nil), manager.cfg.Computer.Allow...)
 	}
 	manager.base.ScreenshotDir = cfg.Computer.ScreenshotDir
+	manager.base.ScreenMapDir = cfg.Computer.ScreenMapDir
 	manager.base.MaxNodes = cfg.Computer.MaxNodes
 	manager.base.MaxScan = cfg.Computer.MaxScan
 	manager.startReaper()

@@ -168,6 +168,7 @@ func newComputerController(p Params) (*computer.Controller, error) {
 		MaxNodes:      settings.MaxNodes,
 		MaxScan:       settings.MaxScan,
 		ScreenshotDir: resolveComputerPath(settings.ScreenshotDir, p),
+		ScreenMapDir:  resolveComputerPath(settings.ScreenMapDir, p),
 	}
 
 	if !settings.AllowAll {

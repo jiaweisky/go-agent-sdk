@@ -71,6 +71,8 @@ type chat struct {
 	mediaSeen    map[string]bool
 	computerUsed bool
 	keepApp      bool
+	// sixelWidth caps the rendered sixel image width in pixels.
+	sixelWidth int
 	// turnStartSnapshot and lastSnapshot are the current turn's snapshot ids,
 	// captured by the chat around the turn. They are not taken from step events
 	// because a failed or interrupted turn emits no final step.ended.
@@ -87,6 +89,10 @@ type chat struct {
 	computer         *computer.Controller
 	computerErr      error
 	computerReminder string
+	computerReplay   bool
+	// autoApprove is true with --yolo; auto-replay only runs under it so it never
+	// bypasses the computer action permission prompt.
+	autoApprove bool
 	// quit is set by /exit so chatLoop leaves the REPL.
 	quit bool
 }

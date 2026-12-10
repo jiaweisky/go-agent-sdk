@@ -54,6 +54,16 @@ type Backend interface {
 	Screenshot(ctx context.Context, w *Window) ([]byte, string, *Rect, error)
 }
 
+// SurfaceCapabilities describes what a backend can do on the foreground surface.
+type SurfaceCapabilities struct {
+	SemanticActions bool `json:"semanticActions"`
+}
+
+// SurfaceReporter is implemented by backends that can describe their surface.
+type SurfaceReporter interface {
+	SurfaceCapabilities() SurfaceCapabilities
+}
+
 // Unavailable reports whether err means this host should skip computer tools
 // instead of failing startup: no interactive GUI session, a Linux host without
 // X11 or AT-SPI, or a Windows host without the UI Automation backend.
@@ -89,6 +99,9 @@ var (
 	ErrNeedsElevation = errors.New("computer: input blocked by UIPI; run the agent as administrator")
 	// ErrElementNotFound reports that a ref is unknown in the current scene.
 	ErrElementNotFound = errors.New("computer: element not found")
+	// ErrAmbiguousTarget reports that a durable locator matched more than one
+	// element, so the caller must be more specific.
+	ErrAmbiguousTarget = errors.New("computer: target matched more than one element")
 	// ErrNoScene reports that Act or Find ran before Observe.
 	ErrNoScene = errors.New("computer: observe the window first")
 	// ErrAppNotAllowed reports that the frontmost app is outside the allow list.

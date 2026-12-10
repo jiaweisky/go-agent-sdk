@@ -180,6 +180,10 @@ func classify(err error) (string, string) {
 		return "app_not_running", "Launch or observe the app first."
 	case errors.Is(err, computer.ErrAppChanged):
 		return "app_changed", "Call activate or observe again."
+	case errors.Is(err, computer.ErrNeedsElevation):
+		return "needs_elevation", "Run the MCP server elevated (as administrator) so input can reach the target."
+	case errors.Is(err, computer.ErrAmbiguousTarget):
+		return "ambiguous_target", "Make the target more specific."
 	case errors.Is(err, computer.ErrNoScene):
 		return "no_scene", "Call observe first."
 	case errors.Is(err, computer.ErrNoFrontmost):

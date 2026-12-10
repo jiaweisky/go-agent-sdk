@@ -33,11 +33,15 @@ type fakeBackend struct {
 	snapshotErr      error
 	snapshotFailures int
 	synthesized      []SyntheticEvent
+	synthFront       *Window
 	findAllowed      map[string]bool
 	findFailures     int
 	closeCalls       int
 	closeErr         error
+	surfaceCaps      SurfaceCapabilities
 }
+
+func (f *fakeBackend) SurfaceCapabilities() SurfaceCapabilities { return f.surfaceCaps }
 
 func newFakeBackend() *fakeBackend {
 	return &fakeBackend{
@@ -134,6 +138,9 @@ func (f *fakeBackend) ElementAt(_ context.Context, pid, x, y int) (*Node, error)
 
 func (f *fakeBackend) Synthesize(_ context.Context, pid int, event SyntheticEvent) error {
 	f.synthesized = append(f.synthesized, event)
+	if f.synthFront != nil {
+		f.front = f.synthFront
+	}
 	return nil
 }
 
@@ -243,28 +250,29 @@ func TestWaitForTimeout(t *testing.T) {
 func TestTools(t *testing.T) {
 	controller := newTestController(t, newFakeBackend())
 	tools := controller.Tools()
-	if len(tools) != 21 {
-		t.Fatalf("Tools() = %d, want 21", len(tools))
+	if len(tools) != 28 {
+		t.Fatalf("Tools() = %d, want 28", len(tools))
 	}
 	names := map[string]bool{}
 	for _, tool := range tools {
 		names[tool.Name] = true
 		switch tool.Name {
-		case "computer_act", "computer_run_route", "computer_click_at", "computer_context_menu", "computer_drag_at",
-			"computer_scroll_at", "computer_key", "computer_type", "computer_launch",
-			"computer_slider_solve", "computer_pick_icons":
+		case "computer_act", "computer_do_steps", "computer_run_route", "computer_click_at", "computer_context_menu",
+			"computer_drag_at", "computer_scroll_at", "computer_key", "computer_type", "computer_launch",
+			"computer_slider_solve", "computer_pick_icons", "computer_click_text":
 			if tool.Permission != PermissionAction {
 				t.Fatalf("%s permission = %q, want %q", tool.Name, tool.Permission, PermissionAction)
 			}
 		}
 	}
 	for _, want := range []string{
-		"computer_observe", "computer_find", "computer_element_at", "computer_activate", "computer_launch",
-		"computer_ocr",
-		"computer_act", "computer_click_at", "computer_context_menu", "computer_drag_at", "computer_scroll_at", "computer_key",
+		"computer_observe", "computer_find", "computer_find_text", "computer_element_at", "computer_activate", "computer_launch",
+		"computer_ocr", "computer_click_text",
+		"computer_act", "computer_do_steps", "computer_click_at", "computer_context_menu", "computer_drag_at",
+		"computer_scroll_at", "computer_key",
 		"computer_type", "computer_slider_solve", "computer_pick_icons",
-		"computer_wait_for", "computer_screenshot", "computer_routes", "computer_run_route",
-		"computer_repair", "computer_profile",
+		"computer_wait_for", "computer_read", "computer_screenshot", "computer_zoom", "computer_screens", "computer_evidence", "computer_routes",
+		"computer_run_route", "computer_repair", "computer_profile",
 	} {
 		if !names[want] {
 			t.Fatalf("missing tool %q (have %v)", want, names)
@@ -272,9 +280,9 @@ func TestTools(t *testing.T) {
 	}
 
 	readTools := map[string]bool{
-		"computer_observe": true, "computer_find": true, "computer_element_at": true,
-		"computer_ocr": true, "computer_screenshot": true, "computer_wait_for": true,
-		"computer_routes": true, "computer_profile": true,
+		"computer_observe": true, "computer_find": true, "computer_find_text": true, "computer_element_at": true,
+		"computer_ocr": true, "computer_read": true, "computer_screenshot": true, "computer_zoom": true, "computer_screens": true,
+		"computer_evidence": true, "computer_wait_for": true, "computer_routes": true, "computer_profile": true,
 	}
 	for _, tool := range tools {
 		if readTools[tool.Name] && tool.Permission != PermissionRead {
@@ -1285,6 +1293,28 @@ func TestTargetWindowChanged(t *testing.T) {
 		if got := targetWindowChanged(test.previous, test.current); got != test.want {
 			t.Fatalf("%s: targetWindowChanged = %v, want %v", test.name, got, test.want)
 		}
+	}
+}
+
+func TestToolMetadata(t *testing.T) {
+	controller := newTestController(t, newFakeBackend())
+
+	byName := map[string]agent.ToolMeta{}
+	for _, tool := range controller.Tools() {
+		byName[tool.Name] = tool.Meta
+	}
+
+	if meta := byName["computer_observe"]; meta.Risk != "read" || !meta.Entry || meta.Concurrency != "serial" {
+		t.Fatalf("computer_observe meta = %+v", meta)
+	}
+	if meta := byName["computer_act"]; meta.Risk != "write" || !meta.Batchable {
+		t.Fatalf("computer_act meta = %+v", meta)
+	}
+	if meta := byName["computer_click_at"]; meta.Risk != "write" || meta.Batchable {
+		t.Fatalf("computer_click_at meta = %+v", meta)
+	}
+	if meta := byName["computer_screenshot"]; meta.Risk != "read" {
+		t.Fatalf("computer_screenshot meta = %+v", meta)
 	}
 }
 

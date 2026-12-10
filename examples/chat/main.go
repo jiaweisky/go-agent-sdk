@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -148,6 +149,9 @@ func run() error {
 	renderer.computer = controller
 	renderer.computerErr = nil
 	renderer.computerReminder = computerReminder
+	renderer.computerReplay = options.computerReplay
+	renderer.autoApprove = options.yolo
+	renderer.sixelWidth = options.sixelWidth
 	console.setPasteHandler(func() { renderer.pasteFromClipboard() })
 	client.On(renderer.handle)
 
@@ -271,9 +275,13 @@ type cliOptions struct {
 	computerAllow         string
 	computerAllowAll      bool
 	computerVision        string
+	computerGround        bool
 	computerProfiles      string
 	computerGraph         string
+	computerScreens       string
+	computerReplay        bool
 	computerScreenshotDir string
+	sixelWidth            int
 }
 
 // parseFlags reads the command line. -C runs as if started in the given
@@ -291,9 +299,13 @@ func parseFlags() cliOptions {
 	flag.StringVar(&options.computerAllow, "computer-allow", "", "comma-separated App allowlist for computer tools")
 	flag.BoolVar(&options.computerAllowAll, "computer-allow-all", false, "allow computer tools to control every app")
 	flag.StringVar(&options.computerVision, "computer-vision", "", "path to the visionocr helper")
+	flag.BoolVar(&options.computerGround, "computer-ground", false, "use Moonshot/Kimi vision to locate targets OCR misses (needs MOONSHOT_API_KEY)")
 	flag.StringVar(&options.computerProfiles, "computer-profiles", "", "comma-separated profile directories")
 	flag.StringVar(&options.computerGraph, "computer-graph", "", "route graph path")
+	flag.StringVar(&options.computerScreens, "computer-screens", "", "learned screen-map directory")
+	flag.BoolVar(&options.computerReplay, "computer-replay", false, "try a learned route before the first model turn")
 	flag.StringVar(&options.computerScreenshotDir, "computer-screenshot-dir", "", "screenshot directory")
+	flag.IntVar(&options.sixelWidth, "sixel-width", defaultSixelImageWidth, "max sixel image width in pixels (clarity vs. fit)")
 	flag.Parse()
 
 	return options
@@ -301,6 +313,20 @@ func parseFlags() cliOptions {
 
 // setupComputer builds the optional desktop controller. Computer tools are off
 // by default; enabling them requires an explicit allowlist or --computer-allow-all.
+// consoleHostApps are the terminal/console apps that automatic target following
+// must not adopt, so closing a window does not hand control to the chat host.
+func consoleHostApps() []string {
+	apps := []string{"conhost", "cmd", "powershell", "pwsh"}
+	if os.Getenv("WT_SESSION") != "" {
+		apps = append(apps, "WindowsTerminal")
+	}
+	if program := strings.TrimSpace(os.Getenv("TERM_PROGRAM")); program != "" {
+		apps = append(apps, program)
+	}
+
+	return apps
+}
+
 func setupComputer(options cliOptions, console *console) (*computer.Controller, error) {
 	if !options.computer {
 		return nil, nil
@@ -312,6 +338,7 @@ func setupComputer(options cliOptions, console *console) (*computer.Controller, 
 	}
 
 	opts := computer.Options{ScreenshotDir: options.computerScreenshotDir}
+	opts.IgnoreApps = consoleHostApps()
 	if !options.computerAllowAll {
 		opts.Allow = allow
 	}
@@ -327,6 +354,12 @@ func setupComputer(options cliOptions, console *console) (*computer.Controller, 
 	} else {
 		opts.Graph = graph
 	}
+
+	screensDir := options.computerScreens
+	if screensDir == "" {
+		screensDir = filepath.Join(dataDir(), "computer-screens")
+	}
+	opts.ScreenMapDir = screensDir
 
 	profileDirs := splitCSV(options.computerProfiles)
 	if len(profileDirs) == 0 {
@@ -344,9 +377,16 @@ func setupComputer(options cliOptions, console *console) (*computer.Controller, 
 
 	visionPath := options.computerVision
 	if visionPath == "" {
-		candidate := filepath.Join(util.ExampleDir(), "..", "..", "bin", "visionocr")
-		if resolved, err := exec.LookPath(candidate); err == nil {
-			visionPath = resolved
+		base := filepath.Join(util.ExampleDir(), "..", "..", "bin", "visionocr")
+		candidates := []string{base}
+		if runtime.GOOS == "windows" {
+			candidates = append([]string{base + ".exe"}, candidates...)
+		}
+		for _, candidate := range candidates {
+			if resolved, err := exec.LookPath(candidate); err == nil {
+				visionPath = resolved
+				break
+			}
 		}
 	}
 	if visionPath != "" {
@@ -360,6 +400,21 @@ func setupComputer(options cliOptions, console *console) (*computer.Controller, 
 			return nil, fmt.Errorf("computer vision: %w", err)
 		}
 		opts.Vision = provider
+		opts.Localizer = provider
+	}
+
+	if options.computerGround {
+		key := strings.TrimSpace(os.Getenv("MOONSHOT_API_KEY"))
+		if key == "" {
+			return nil, fmt.Errorf("--computer-ground requires MOONSHOT_API_KEY")
+		}
+
+		grounder, err := computer.Kimi(key)
+		if err != nil {
+			return nil, fmt.Errorf("computer ground: %w", err)
+		}
+		opts.Grounder = grounder
+		opts.Reader = grounder
 	}
 
 	controller, err := computer.New(opts)
@@ -435,6 +490,9 @@ func runTurn(ctx context.Context, console *console, renderer *chat, input string
 	renderer.captureTurnStart()
 	console.setFocusWindow(captureFocusWindow())
 	files := renderer.takeAttachments()
+	if renderer.computer != nil && renderer.computerReplay {
+		input = renderer.autoReplay(ctx, input)
+	}
 	turnDone := make(chan struct{})
 	go func() {
 		defer close(turnDone)
@@ -508,6 +566,8 @@ func handleCommand(c *chat, input string) bool {
 		c.toolsCommand(command)
 	case command == "/computer" || strings.HasPrefix(command, "/computer "):
 		c.computerCommand(command)
+	case command == "/replay" || strings.HasPrefix(command, "/replay "):
+		c.replayCommand(strings.TrimSpace(strings.TrimPrefix(command, "/replay")))
 	case command == "/plugin" || strings.HasPrefix(command, "/plugin "):
 		c.pluginCommand(command)
 	case command == "/tool-output" || strings.HasPrefix(command, "/tool-output "):

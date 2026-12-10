@@ -91,6 +91,32 @@ func TestErrorClassifiesComputerErrors(t *testing.T) {
 	}
 }
 
+func TestErrorClassifiesSurfaceErrors(t *testing.T) {
+	cases := map[error]string{
+		computer.ErrNeedsElevation: "needs_elevation",
+	}
+
+	for err, want := range cases {
+		result := Error(err)
+		text, ok := result.Content[0].(*sdk.TextContent)
+		if !ok {
+			t.Fatalf("%v: content = %T", err, result.Content[0])
+		}
+
+		var body struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if e := json.Unmarshal([]byte(text.Text), &body); e != nil {
+			t.Fatalf("%v: decode: %v", err, e)
+		}
+		if body.Error.Code != want {
+			t.Fatalf("%v: code = %q, want %q", err, body.Error.Code, want)
+		}
+	}
+}
+
 func TestResultScreenshotBecomesImageContent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "screen.png")
 	if err := os.WriteFile(path, []byte("png"), 0o600); err != nil {

@@ -793,3 +793,67 @@ func TestWindowsLaunchThenClickE2E(t *testing.T) {
 		t.Fatalf("click landed on the old window; state A = %q", string(data))
 	}
 }
+
+func TestWindowsWindowFollowE2E(t *testing.T) {
+	if os.Getenv("COMPUTER_E2E") == "" {
+		t.Skip("set COMPUTER_E2E=1 to run the desktop E2E")
+	}
+
+	startWindowsFixture(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	controller := newWindowsFixtureController(t, nil)
+
+	var scene *Scene
+
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		observed, err := controller.ObserveApp(ctx, windowsFixtureTitle)
+		if err == nil && observed.Count() > 0 && len(observed.Find("Captcha")) > 0 {
+			scene = observed
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fixture window never appeared: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("fixture window never appeared: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+
+	matches := scene.Find("Captcha")
+	if len(matches) == 0 {
+		t.Fatal("Captcha button not found")
+	}
+
+	if _, err := controller.Activate(ctx, windowsFixtureTitle); err != nil {
+		if errors.Is(err, ErrAppChanged) || errors.Is(err, ErrNeedsElevation) {
+			t.Skipf("cannot bring the fixture to the foreground in this desktop session: %v", err)
+		}
+		t.Fatalf("Activate: %v", err)
+	}
+	if _, err := controller.Act(ctx, matches[0].ID, "press", nil); err != nil {
+		if errors.Is(err, ErrAppChanged) {
+			t.Skipf("fixture lost the foreground during Act: %v", err)
+		}
+		t.Fatalf("Act: %v", err)
+	}
+
+	// The Captcha button opens the slider form: a new top-level window in the same
+	// process. The controller should adopt it as the target.
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		target := controller.Target()
+		if target != nil && target.Title == windowsSliderTitle {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("target did not follow the new window: %+v", target)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

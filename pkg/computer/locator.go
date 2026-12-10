@@ -32,39 +32,56 @@ func LocatorFromNode(n *Node) Locator {
 // an element never falls back to a bare role match, so a renamed control fails
 // instead of resolving to a different one.
 func (l Locator) Resolve(scene *Scene) (*Node, bool) {
-	if scene == nil {
+	matches := l.ResolveAll(scene)
+	if len(matches) == 0 {
 		return nil, false
 	}
 
+	return matches[0], true
+}
+
+// ResolveAll returns every node the locator matches, using the same precedence
+// as Resolve (identifier, then exact role+name, then case-insensitive role+name,
+// then bare role). Batch execution uses this to reject ambiguous targets.
+func (l Locator) ResolveAll(scene *Scene) []*Node {
+	if scene == nil {
+		return nil
+	}
+
 	if l.Identifier != "" {
-		if node := findNode(scene, func(n *Node) bool { return n.Identifier == l.Identifier }); node != nil {
-			return node, true
+		if matches := findAllNodes(scene, func(n *Node) bool { return n.Identifier == l.Identifier }); len(matches) > 0 {
+			return matches
 		}
 	}
 
 	if l.Role != "" && l.Name != "" {
-		if node := findNode(scene, func(n *Node) bool {
+		if matches := findAllNodes(scene, func(n *Node) bool {
 			return n.Role == l.Role && n.Name == l.Name
-		}); node != nil {
-			return node, true
+		}); len(matches) > 0 {
+			return matches
 		}
 
-		if node := findNode(scene, func(n *Node) bool {
+		return findAllNodes(scene, func(n *Node) bool {
 			return n.Role == l.Role && strings.EqualFold(n.Name, l.Name)
-		}); node != nil {
-			return node, true
-		}
-
-		return nil, false
+		})
 	}
 
 	if l.Identifier == "" && l.Name == "" && l.Role != "" {
-		if node := findNode(scene, func(n *Node) bool { return n.Role == l.Role }); node != nil {
-			return node, true
-		}
+		return findAllNodes(scene, func(n *Node) bool { return n.Role == l.Role })
 	}
 
-	return nil, false
+	return nil
+}
+
+func findAllNodes(scene *Scene, match func(*Node) bool) []*Node {
+	var found []*Node
+	scene.Walk(func(n *Node) {
+		if match(n) {
+			found = append(found, n)
+		}
+	})
+
+	return found
 }
 
 func findNode(scene *Scene, match func(*Node) bool) *Node {

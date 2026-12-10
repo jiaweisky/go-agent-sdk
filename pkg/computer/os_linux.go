@@ -55,6 +55,13 @@ func NewLinuxBackend() Backend {
 	return &linuxBackend{refs: map[string]lxObject{}}
 }
 
+// SurfaceCapabilities reports the Linux execution surface. AT-SPI provides
+// semantic actions and X11 can capture windows, but input goes through XTEST
+// (the focused window), so targeted (background) input is not available.
+func (b *linuxBackend) SurfaceCapabilities() SurfaceCapabilities {
+	return SurfaceCapabilities{SemanticActions: true}
+}
+
 // setTarget records the controller's current window without activating it.
 // ElementAt later uses this to resolve the right AT-SPI frame.
 func (b *linuxBackend) setTarget(window *Window) {

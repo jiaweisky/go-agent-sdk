@@ -23,7 +23,8 @@ func TestDefinitionsIncludesAllComputerTools(t *testing.T) {
 		"computer_context_menu", "computer_drag_at", "computer_scroll_at", "computer_slider_solve",
 		"computer_pick_icons", "computer_key", "computer_type", "computer_wait_for",
 		"computer_screenshot", "computer_routes", "computer_run_route", "computer_repair",
-		"computer_profile",
+		"computer_profile", "computer_do_steps", "computer_screens", "computer_evidence",
+		"computer_find_text", "computer_click_text", "computer_zoom", "computer_read",
 	}
 
 	definitions := manager.Definitions()

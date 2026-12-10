@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	captureChangeThreshold = 0.02
+	captureChangeThreshold = 0.01
 	captureChangeSettle    = 250 * time.Millisecond
 	changeThumbWidth       = 64
 	changeThumbHeight      = 36
@@ -32,7 +32,7 @@ func (c *Controller) visualChanged(ctx context.Context, previous *ScreenshotResu
 	}
 
 	c.mu.Lock()
-	data, _, _, _, _, err := c.captureLocked(ctx)
+	data, err := c.captureQuietLocked(ctx)
 	c.mu.Unlock()
 	if err != nil || len(data) == 0 {
 		return nil, 0

@@ -31,6 +31,17 @@ type ModelContentProvider interface {
 	ModelToolContent() []tool.Content
 }
 
+// ToolMeta describes a tool's risk, batchability, entry status and concurrency,
+// so a host can build prompts, validate batches and classify risk without
+// hard-coding tool names.
+type ToolMeta struct {
+	Risk        string // read | write | external
+	Batchable   bool
+	Entry       bool
+	Concurrency string // serial | parallel_safe
+	OffScreen   bool
+}
+
 // Tool is a user-defined tool exposed to the model.
 type Tool struct {
 	Name        string
@@ -41,6 +52,8 @@ type Tool struct {
 	Permission string
 	// SkipPermission bypasses the permission check for this tool.
 	SkipPermission bool
+	// Meta is optional host-facing metadata about the tool.
+	Meta ToolMeta
 }
 
 // DefineTool builds a Tool whose parameters schema is generated from In via

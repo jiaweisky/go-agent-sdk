@@ -47,15 +47,23 @@ type Step struct {
 
 // Route is a chain of verified transitions with the same goal and run.
 type Route struct {
-	ID           string `json:"id"`
-	App          string `json:"app"`
-	Goal         string `json:"goal,omitempty"`
-	Run          string `json:"run,omitempty"`
-	From         string `json:"from"`
-	To           string `json:"to"`
-	Steps        []Step `json:"steps"`
-	LastVerified int64  `json:"lastVerified"`
-	Stale        bool   `json:"stale,omitempty"`
+	ID           string            `json:"id"`
+	App          string            `json:"app"`
+	Goal         string            `json:"goal,omitempty"`
+	Template     string            `json:"template,omitempty"`
+	Slots        int               `json:"slots,omitempty"`
+	SlotNames    []string          `json:"slotNames,omitempty"`
+	Run          string            `json:"run,omitempty"`
+	From         string            `json:"from"`
+	To           string            `json:"to"`
+	Steps        []Step            `json:"steps"`
+	Successes    int               `json:"successes,omitempty"`
+	Misses       int               `json:"misses,omitempty"`
+	MissStep     int               `json:"missStep,omitempty"`
+	Disabled     bool              `json:"disabled,omitempty"`
+	AppVersions  map[string]string `json:"appVersions,omitempty"`
+	LastVerified int64             `json:"lastVerified"`
+	Stale        bool              `json:"stale,omitempty"`
 }
 
 // Graph stores transitions and the routes derived from them.
@@ -228,6 +236,7 @@ func (g *JSONGraph) chainLocked(transition Transition) {
 		route.Steps = append(route.Steps, step)
 		route.To = transition.To
 		route.LastVerified = transition.ObservedAt
+		refreshRouteTemplate(route)
 
 		return
 	}
@@ -242,6 +251,8 @@ func (g *JSONGraph) chainLocked(transition Transition) {
 		Steps:        []Step{step},
 		LastVerified: transition.ObservedAt,
 	})
+
+	refreshRouteTemplate(&g.routes[len(g.routes)-1])
 }
 
 // redactLegacyLabelsLocked replaces element labels recorded before values were
@@ -335,6 +346,14 @@ func sameRoute(a, b Route) bool {
 func cloneRoute(route Route) Route {
 	cloned := route
 	cloned.Steps = append([]Step(nil), route.Steps...)
+	cloned.SlotNames = append([]string(nil), route.SlotNames...)
+
+	if route.AppVersions != nil {
+		cloned.AppVersions = make(map[string]string, len(route.AppVersions))
+		for key, value := range route.AppVersions {
+			cloned.AppVersions[key] = value
+		}
+	}
 
 	for i := range cloned.Steps {
 		if cloned.Steps[i].Synthetic != nil {

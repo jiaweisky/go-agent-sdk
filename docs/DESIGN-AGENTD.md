@@ -421,10 +421,21 @@ computer:
   profiles: [./.config/computer]
   graph: "{Root}/computer-graph.json"
   screenshotDir: "{Root}/screenshots"
+  screenMapDir: "{Root}/computer-screens"  # enables learned screens; empty disables
   instructions: true
   maxNodes: 200
   maxScan: 800
 ```
+
+The computer tools use one native execution surface: `foreground`, which
+activates the target and uses real input. It is reliable for any native app
+(including CEF/Electron). Same-desktop `background`/`auto` input is not offered:
+Windows has one foreground window per session and CEF/Electron ignore posted
+input, so it cannot be made reliable. For native isolation (own focus, no
+disturbance), run the whole daemon in a Hyper-V VM, Windows Sandbox, or a
+separate logon session. Web tasks should use a separate CDP browser (a dedicated
+browser instance with `--remote-debugging-port`) instead of the desktop surface,
+so they do not steal focus.
 
 When disabled, the server registers no `computer_*` tools. When enabled, the
 controller is built per server and the tools are registered through the computer

@@ -108,3 +108,22 @@ func (p *OCRProvider) Detect(ctx context.Context, image []byte) ([]Detection, er
 
 	return detections, nil
 }
+
+// Recognize implements Recognizer using the external helper.
+func (p *OCRProvider) Recognize(ctx context.Context, image []byte, _ string) ([]TextBlock, error) {
+	detections, err := p.Detect(ctx, image)
+	if err != nil {
+		return nil, err
+	}
+
+	blocks := make([]TextBlock, 0, len(detections))
+	for _, detection := range detections {
+		blocks = append(blocks, TextBlock{
+			Text:       detection.Text,
+			Rect:       detection.Rect,
+			Confidence: detection.Confidence,
+		})
+	}
+
+	return blocks, nil
+}

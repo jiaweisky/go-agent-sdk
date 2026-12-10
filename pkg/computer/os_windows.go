@@ -258,6 +258,12 @@ func NewOSBackend() (Backend, error) {
 	return &windowsBackend{refs: map[string]uintptr{}}, nil
 }
 
+// SurfaceCapabilities reports the Windows execution surface. UIA provides
+// semantic actions; all input uses the real foreground path.
+func (b *windowsBackend) SurfaceCapabilities() SurfaceCapabilities {
+	return SurfaceCapabilities{SemanticActions: true}
+}
+
 // NewWindowsBackend returns a Windows backend for tests and explicit injection.
 func NewWindowsBackend() Backend {
 	return &windowsBackend{refs: map[string]uintptr{}}
@@ -1900,16 +1906,13 @@ func winIsForeground(pid uint32, hwnd uintptr) bool {
 		return false
 	}
 
-	if hwnd != 0 {
-		if foreground == hwnd {
-			return true
-		}
-
-		if winWindowPID(hwnd) == pid {
-			return false
-		}
+	if hwnd != 0 && foreground == hwnd {
+		return true
 	}
 
+	// Accept any foreground window owned by the target app: an app may show a
+	// new window/tab (for example a browser popup) that becomes foreground while
+	// our cached hwnd is a different top-level window of the same process.
 	return winWindowPID(foreground) == pid
 }
 

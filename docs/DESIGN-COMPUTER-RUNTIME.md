@@ -1,9 +1,10 @@
 # go-agent-sdk — computer runtime design (Mika-informed)
 
 > Status: **Proposed.**
-> Scope: the runtime around the existing `pkg/computer` tools: background-first
-> execution, a single action gateway, batched steps, screen/route memory, and
-> task scheduling for desktop control.
+> Scope: the runtime around the existing `pkg/computer` tools: a single action
+> gateway, batched steps, screen/route memory, and task scheduling for desktop
+> control; web tasks run through a separate CDP executor, and native isolation is
+> a deployment choice (VM/Sandbox/separate session).
 > Relationship: this is the runtime design. Authentication, risk confirmation
 > and host interaction are specified in `docs/DESIGN-COMPUTER-POLICY.md`; this
 > runtime consumes the policy's risk and confirmation decisions and surfaces
@@ -21,6 +22,8 @@
 | 2026-12-03 | First draft: Mika-informed runtime layers, action gateway, batches, screen/route memory, scheduling, rollout. |
 | 2026-12-05 | Align risk confirmation and `needs_user` with the policy document; remove the duplicate approval interface; clarify batch and tool boundaries. |
 | 2026-12-06 | Tighten the policy/runtime boundary; replace remaining approval terminology with confirmation. |
+| 2026-12-09 | Drop same-desktop `background`/`auto` execution: Windows has one foreground window per session and CEF/Electron ignore posted input. Keep `foreground` (default) and reserve `isolated`; add a separate web executor over CDP for browser tasks. |
+| 2026-12-09 | Remove `isolated` as a controller surface too. Native isolation is a deployment choice (Hyper-V VM / Windows Sandbox / separate logon session); `pkg/computer` keeps only `foreground`, and web tasks use the CDP executor. |
 
 ## 1. Why this document exists
 
@@ -60,7 +63,9 @@ portable parts.
 - Only learn routes after a task is actually successful.
 - Support same-app serialization, cross-app concurrency, cancellation, and user
   takeover.
-- Keep the foreground path; background-first execution is an additional mode.
+- Keep the `foreground` path as the only native execution surface. True background
+  is delegated to a separate web executor (CDP) for pages; native isolation is a
+  deployment choice (VM/Sandbox/separate session), not a same-desktop input mode.
 
 ### Non-goals
 
@@ -70,7 +75,9 @@ portable parts.
 - Reproducing every Mika feature (voice, calls, mini-apps, sandbox, remote
   relay).
 - Replacing the agent loop or `question` tool.
-- Promising that every desktop app can run fully in the background.
+- Same-desktop background **input** on Windows: there is one foreground window
+  per session and CEF/Electron ignore posted input, so it is out of scope.
+- Promising that every desktop app can run fully in the same-desktop background.
 
 ## 3. Current Go state
 
@@ -78,7 +85,7 @@ portable parts.
 |---|---|---|
 | Tools | `pkg/computer/tools.go` exposes 21 generic tools today. | No batch tool; limited tool metadata. This design adds `computer_do_steps` and `computer_screens`. |
 | Action | `Controller.act` calls `Perform`, re-observes, returns `ActResult.Diff`. | No effect classification, guards, pacing, or policy risk confirmation. |
-| Execution | `Act`, `Synthesize`, `RunRoute` require frontmost / call `Activate`. | No `Surface` abstraction or background-first mode. |
+| Execution | `Act`, `Synthesize`, `RunRoute` run on the foreground surface (activate + real input). | Web tasks need a separate CDP executor; native isolation is a deployment concern. |
 | Routes | `pkg/computer/graph.go` has transitions, routes, `RunRoute`, `Repair`; `Scene.Fingerprint` exists. | No semantic screen nodes/IDs, success gate, miss counters, slots, or replay divergence. |
 | App knowledge | Static `Profile`/`Region` from JSON. | No learned app knowledge or screen maps. |
 | Scheduling | `cmd/computer-mcp/session.Manager` has one global `toolMu` (compatibility baseline). | No per-app lock, queue, seat limit, or takeover. |
@@ -127,7 +134,8 @@ computer-mcp / host
 │   ├── desktop seats
 │   └── per-app ownership
 ├── Computer Runtime
-│   ├── Surface        foreground | background | auto | isolated
+│   ├── Surface        foreground (real input)
+│   ├── WebExecutor    CDP browser (dedicated instance, no OS focus)
 │   ├── Observer       scene, screenshot, OCR, frame diff
 │   ├── ActionExecutor guards, confirmation gate, pacing, execute, verify
 │   ├── ScreenMap      screen nodes, anchors, transitions
@@ -142,66 +150,70 @@ computer-mcp / host
 The runtime lives under `pkg/computer` where it belongs to the public computer
 API. Queueing/seat policy may live in `cmd/computer-mcp` or another host.
 
-## 6. Surface: foreground, background, isolated
+## 6. Execution: foreground and a separate web executor
 
-The existing foreground path is retained as one mode, not removed.
+There is one native execution surface today, `foreground`, plus an independent
+web executor. They are complementary and chosen per task.
 
-| Mode | Behavior |
-|---|---|
-| `foreground` | Current behavior: activate the target, require it frontmost, act. |
-| `background` | Prefer semantic UIA/AX actions and targeted input; never auto-activate. If foreground is required, return `needs_foreground`. |
-| `auto` | Try background; on a capability failure, consult `fallbackForeground`. |
-| `isolated` | Optional later path: hidden desktop, separate session, or VM. |
-
-```yaml
-computer:
-  execution:
-    mode: auto              # example opt-in; default remains foreground
-    fallbackForeground: ask # allow | ask | deny
-    apps:
-      "BankApp":
-        mode: foreground
-```
+| Executor | Drives | Focus | Use |
+|---|---|---|---|
+| `foreground` | any native window via UIA/AX/AT-SPI + real input | activates the target | native control |
+| Web (CDP) | pages via the Chrome DevTools Protocol | none (headless or a dedicated instance) | web tasks without stealing focus |
 
 Rules:
 
-- The first release may keep `foreground` as the default; `auto` is opt-in until
-  background coverage is proven.
-- `auto` with `fallbackForeground: ask` must pause for confirmation before
-  bringing an app forward.
-- `background` with `fallbackForeground: deny` returns `needs_foreground`
-  instead of stealing focus.
-- `isolated` is not required for the first release.
+- **Same-desktop background input is not implemented.** Windows has a single
+  foreground window per session, and CEF/Electron ignore posted input, so driving
+  a hidden same-desktop window reliably is not possible. Do not promise it.
+- `foreground` activates the target and uses real input; it works for any native
+  app (including WeGame, once the agent runs elevated).
+- **Isolation is a deployment choice, not a controller surface.** To run native
+  apps with their own focus and without disturbing the user, run the whole agent
+  in a separate environment: a Hyper-V VM, Windows Sandbox, or a separate logon
+  session. Inside that environment the foreground surface is already isolated;
+  `pkg/computer` needs no extra mode for it.
+- Web tasks use the CDP executor regardless of the desktop: launch or attach to a
+  browser with a dedicated `--user-data-dir`, then navigate, read the DOM, click,
+  type, and screenshot without touching the user's window.
 
-Backends report what they can do:
+Backends report what they can do on the foreground surface:
 
 ```go
 type SurfaceCapabilities struct {
-    SemanticActions   bool
-    TargetedInput     bool
-    BackgroundCapture bool
-    HiddenSurface     bool
+    SemanticActions bool
 }
 ```
-
-`auto` selects `background` only when the required capability is true. A
-background attempt that needs a missing capability returns `ErrNeedsForeground`,
-not a generic failure; the MCP layer maps it to `needs_foreground`.
-`fallbackForeground: ask` routes that error through the policy confirmation
-path; `deny` returns the error to the model. If the host has no confirmation
-channel, the action fails closed.
 
 Implementation mapping:
 
 - `ObserveApp` already supports non-frontmost observation.
-- `Act`, `Synthesize`, and `RunRoute` currently call `ensureFrontmostLocked` /
-  `Activate`; route them through a `Surface` instead of deleting the checks.
-- Keep the current foreground checks as the `foreground` implementation.
-- Windows: UIA patterns first, targeted `PostMessage` where possible, `SendInput`
-  only as a foreground fallback.
-- macOS: AX actions and `CGEventPostToPid`; keep Screen Recording/Accessibility
-  permission checks.
-- Linux: AT-SPI and X11/XTEST; Wayland restrictions are explicit.
+- `Act`, `Synthesize`, and `RunRoute` run on `foreground` (activate + real input).
+- Web pages are driven by a separate `browser` package over CDP, not by the
+  desktop tools.
+- Windows: UIA patterns for reads, real input (SendInput) for actions.
+- macOS: AX actions for reads, CGEvent for foreground input; keep Screen
+  Recording/Accessibility permission checks.
+- Linux: AT-SPI and X11/XTEST on the foreground surface.
+
+### 6.1 Web executor (CDP)
+
+Web tasks are not a desktop surface. The runtime drives pages through the Chrome
+DevTools Protocol on a dedicated browser instance:
+
+- launch Chrome/Chromium/Edge with `--remote-debugging-port` and a dedicated
+  `--user-data-dir` (so logins persist without touching the user's profile), or
+  attach to a user-started debugging endpoint;
+- prefer `headless=new` for invisible work, or a dedicated visible window when
+  the user must watch;
+- tools: `browser_open`, `browser_read` (DOM text, links, structure),
+  `browser_click`, `browser_type`, `browser_screenshot`, `browser_eval`,
+  `browser_download`;
+- no OS focus is involved, so navigation and text entry are reliable where
+  same-desktop background input is not.
+
+The web executor and the native executors cooperate through shared files and the
+evidence ledger (for example, a page download that is then uploaded by a native
+app in an isolated session).
 
 ## 7. ActionExecutor
 
@@ -258,9 +270,10 @@ Resolution order:
 3. Neither is set: the action is rejected for an element action. A synthetic
    coordinate action uses its explicit `x`/`y` args instead.
 
-Add stable sentinel errors: `ErrAmbiguousTarget`, `ErrStaleRef`,
-`ErrNeedsForeground`, and `ErrRiskDenied`. The MCP layer maps them to stable
-tool error codes.
+`ErrAmbiguousTarget` is implemented today. `ErrStaleRef` (snapshot-id staleness),
+`ErrNeedsForeground` (background surface), and `ErrRiskDenied` are future sentinels
+for the ActionExecutor; the MCP layer maps the errors it can actually receive to
+stable tool error codes.
 
 The existing `Controller.Act` and `ActResult` can evolve into this shape rather
 than introducing a parallel API.
@@ -357,8 +370,9 @@ Rules:
 - If confirmation is unavailable, the action fails closed.
 - The runtime must not depend on `question`; `question` is only an optional
   text channel.
-- `Surface` fallback (`fallbackForeground: ask`) uses the same confirmation
-  path, not a separate confirmation mechanism.
+- If a native task needs isolation (its own focus, no disturbance), the host runs
+  the whole agent in a VM/Sandbox/separate session; this is a deployment choice,
+  not a separate confirmation mechanism.
 - Tool permission and risk confirmation are additive: both must allow the
   action.
 
@@ -764,13 +778,6 @@ Mika references: `AgentTool.kt:88-176`, `ToolGroups.kt:24-33`,
 
 ```yaml
 computer:
-  execution:
-    mode: auto
-    fallbackForeground: ask
-    apps:
-      "BankApp":
-        mode: foreground
-
   runtime:
     maxRuns: 4
     maxDesktopSeats: 2
@@ -813,11 +820,13 @@ do not put them in the runtime block.
 - Add a per-session queue and queued cancellation.
 - Add waiting states and takeover.
 
-### P3 — surface
+### P3 — executors
 
-- Add `background`/`auto` modes.
-- Add targeted input and background capture where the backend supports it.
-- Add `isolated` only when a real hidden-desktop/VM backend exists.
+- Add the web executor over CDP (dedicated browser, DOM reads, click/type,
+  screenshots, downloads) and its `browser_*` tools.
+- Treat native isolation as a deployment concern (VM / Windows Sandbox / separate
+  session); do not add a controller surface for it.
+- Do not add same-desktop `background`/`auto` input; it is unsupported.
 
 ### P4 — evidence and tools
 
@@ -835,8 +844,10 @@ do not put them in the runtime block.
   after repeated misses, app-version skip.
 - Scheduler: same-app serialization, different-app concurrency, queued cancel,
   seat wait, takeover queue.
-- Surface: foreground path unchanged; background path returns
-  `needs_foreground` when unsupported.
+- Surface: the `foreground` path activates the target and uses real input; there
+  is no other controller surface.
+- Web executor: navigate, DOM read, click/type, screenshot on a dedicated browser
+  without OS focus; downloads reach the shared file space.
 - Regression: existing `pkg/computer` tests and `COMPUTER_E2E` fixtures.
 
 ## 16. Not portable from Mika
@@ -851,9 +862,11 @@ Do not port:
   lifecycle;
 - Mika's exact three-anchor screen IDs and unversioned screen maps.
 
-Use native desktop equivalents: headless compositor / virtual monitor / separate
-desktop session / VM; UIA, AX, AT-SPI; targeted input; a long-lived desktop
-daemon.
+Use native desktop equivalents: run the whole agent in a Hyper-V VM, Windows
+Sandbox, or a separate logon session for native isolation (Linux: Xvfb / nested
+compositor); UIA, AX, AT-SPI with real input on the foreground surface; a
+dedicated CDP browser for web tasks; a long-lived desktop daemon. Do not attempt
+same-desktop background input.
 
 ## 17. Open questions
 

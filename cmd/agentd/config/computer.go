@@ -31,6 +31,8 @@ type ComputerConfig struct {
 	Graph string `yaml:"graph,omitempty" json:"graph,omitempty"`
 	// ScreenshotDir holds screenshots. Empty uses the OS temp directory.
 	ScreenshotDir string `yaml:"screenshotDir,omitempty" json:"screenshotDir,omitempty"`
+	// ScreenMapDir holds learned per-app screen maps. Empty disables learning.
+	ScreenMapDir string `yaml:"screenMapDir,omitempty" json:"screenMapDir,omitempty"`
 
 	// Instructions appends computer guidance to every agent's system prompt.
 	Instructions bool `yaml:"instructions,omitempty" json:"instructions,omitempty"`

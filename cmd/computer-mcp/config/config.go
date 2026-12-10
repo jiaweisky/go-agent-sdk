@@ -55,6 +55,7 @@ type ComputerConfig struct {
 	MaxScan       int      `yaml:"maxScan"`
 	OCRHelper     string   `yaml:"ocrHelper"`
 	ScreenshotDir string   `yaml:"screenshotDir"`
+	ScreenMapDir  string   `yaml:"screenMapDir"`
 	Profiles      []string `yaml:"profiles"`
 	Graph         string   `yaml:"graph"`
 }
@@ -204,6 +205,7 @@ func (c *Config) normalize() {
 
 	c.Computer.Allow = cleanList(c.Computer.Allow)
 	c.Computer.Profiles = cleanList(c.Computer.Profiles)
+	c.Computer.ScreenMapDir = strings.TrimSpace(c.Computer.ScreenMapDir)
 	if c.Computer.AllowAll {
 		c.Computer.Allow = nil
 	}

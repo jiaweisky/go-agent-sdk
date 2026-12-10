@@ -24,7 +24,9 @@ import (
 
 const (
 	maxInlineImageSide = 1024
-	maxSixelImageWidth = 1600
+	// defaultSixelImageWidth is the default cap for sixel images; larger values
+	// are sharper but may overflow a narrow terminal. Override with --sixel-width.
+	defaultSixelImageWidth = 1600
 )
 
 type mediaRef struct {
@@ -61,7 +63,11 @@ func (c *chat) presentMedia(ref mediaRef) {
 			return
 		}
 
-		img = fitImageWidth(img, maxSixelImageWidth)
+		width := c.sixelWidth
+		if width <= 0 {
+			width = defaultSixelImageWidth
+		}
+		img = fitImageWidth(img, width)
 		c.console.write(renderSixel(img) + "\n")
 
 		return
@@ -259,7 +265,7 @@ func fitImageWidth(src image.Image, maxWidth int) image.Image {
 
 	targetHeight := max(1, height*maxWidth/width)
 	dst := image.NewRGBA(image.Rect(0, 0, maxWidth, targetHeight))
-	draw.NearestNeighbor.Scale(dst, dst.Bounds(), src, bounds, draw.Over, nil)
+	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, bounds, draw.Over, nil)
 
 	return dst
 }

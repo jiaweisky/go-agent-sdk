@@ -612,6 +612,13 @@ func NewOSBackend() (Backend, error) {
 	return &axBackend{refs: map[string]C.uintptr_t{}}, nil
 }
 
+// SurfaceCapabilities reports the macOS execution surface. Accessibility actions
+// are available and CGWindowList can capture windows, but input uses the global
+// HID event tap, so targeted (background) input is not available.
+func (b *axBackend) SurfaceCapabilities() SurfaceCapabilities {
+	return SurfaceCapabilities{SemanticActions: true}
+}
+
 func (b *axBackend) Frontmost(ctx context.Context) (*Window, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
